@@ -166,7 +166,7 @@ node 10 (line + gyro: tape product, `tracked: null`, like gvievo-main).
 | DI05 | Pendant **LEFT** | |
 | DI06 | Pendant **RIGHT** | |
 | DI07 | not used | |
-| DI08 | **ESTOP OK** from safety PLC **Q3** | COM1 group. HIGH = E-stop released, LOW = pressed (or wire broken): profile `panel.di_estop` 8, `estop_active_high` false. Checked on the vehicle 2026-11-23: press LOW / release HIGH, no dips over 20 s |
+| DI08 | **ESTOP OK** from safety PLC **Q3** | COM1 group. HIGH = E-stop released, LOW = pressed (or wire broken): profile `panel.di_estop` 8, `estop_active_high` false. Checked on the vehicle 2026-11-23: press LOW / release HIGH, no dips over 20 s. Software filter `panel.estop_confirm_scans` 30 (1.5 s) since 2026-11-29: a 1.0 s false LOW mid-corner, safety chain closed, drives still armed - suspect the Q3→DI08 wire, the module plug or COM1 |
 | DI09 | not used: pendant arm switch | Still wired, **not read** (owner 2026-11-23). There is no Manual Arm input: MANUAL is always armed unless an emergency |
 | DI0A–DI0F | not used | The kyb destination buttons (DI0A–DI0C) and Continue (DI0D) were removed from the software 2026-11-23 |
 

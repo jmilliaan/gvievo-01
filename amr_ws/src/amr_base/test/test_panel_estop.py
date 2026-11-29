@@ -1,8 +1,10 @@
-"""Emergency-suite plan Part B E1/E3 (2026-11-16): the DI09 E-stop signal in the panel adapter, the
-outputs while not NORMAL, the transition events, and the PanelState contract. Without ROS.
-Owner 2026-11-16: DI09 HIGH = E-stop pressed, LOW / no signal = normal (informational); a DIO gap is
-never an E-stop."""
+"""Emergency-suite plan Part B E1/E3 (2026-11-16): the E-stop signal (Flexi Soft Q3) in the panel
+adapter, the outputs while not NORMAL, the transition events, and the PanelState contract. Without
+ROS. The channel and polarity are the profile's (panel.di_estop / estop_active_high): agv-02 DI09
+HIGH = pressed, agv-01 (kyb, 2026-11-23) DI08 LOW = pressed or wire broken. A DIO gap is never an
+E-stop. 2026-11-29: the tests follow the loaded profile's wiring instead of assuming DI09 HIGH."""
 
+import json
 import pathlib
 
 import pytest
@@ -12,14 +14,23 @@ from amr_base import emergency, panel_io
 from amr_base.emergency import ACTIVE, NORMAL, RESET_FAILED, RESET_NEEDED, RESETTING
 
 E, F = config.PANEL_DI_ESTOP, config.PENDANT_DI_FWD
+HIGH = config.PANEL_ESTOP_ACTIVE_HIGH  # the level that means pressed is HIGH
+NOTE = f"E-stop signal (DI{E:02X})"
+PROFILES = pathlib.Path(config.__file__).resolve().parents[1] / "profiles"
 _ACQ = [0]
 
 
-def _di(pressed=False, fwd=False):
+def _di(pressed=False, fwd=False, level=None):
+    """The input image; the E-stop bit at the profile's pressed / released level, or a raw level."""
     bits = [False] * 16
     bits[config.PANEL_DI_AUTO] = not config.PANEL_AUTO_WHEN_ON  # selector at MANUAL
-    bits[E], bits[F] = pressed, fwd  # HIGH = pressed (panel.estop_active_high)
+    bits[E] = (pressed == HIGH) if level is None else level
+    bits[F] = fwd
     return bits
+
+
+def _panel(name):
+    return json.loads((PROFILES / f"{name}.json").read_text(encoding="utf-8"))["panel"]
 
 
 def _snap(di, comms=True, new=True):
@@ -36,14 +47,29 @@ def _adapter(**kw):
     return panel_io.PanelAdapter(debounce_scans=2, estop_confirm_scans=2, **kw)
 
 
-def test_the_profile_bypasses_the_signal_for_now():
-    """Owner 2026-11-17 (plan §9): DI09 read LOW with the E-stop pressed on agv-01's first run."""
-    assert config.PANEL_ESTOP_SIGNAL_ENABLED is False
-    assert panel_io.PanelAdapter().estop_signal_enabled is False
+def test_agv02_still_bypasses_the_signal():
+    """Owner 2026-11-17 (plan §9): the DI09 signal stays bypassed on agv-02."""
+    p = _panel("agv-02")
+    assert (p["estop_signal_enabled"], p["di_estop"], p["estop_active_high"]) == (False, 9, True)
+    assert p["estop_confirm_scans"] == 2
+
+
+def test_agv01_reads_di08_active_low_over_a_1_5_s_filter():
+    """kyb wiring (2026-11-23): DI08 LOW = pressed. 2026-11-29 (owner): 30 scans = 1.5 s, after a
+    1.0 s false LOW mid-corner with the safety chain closed and the drives still armed."""
+    p = _panel("agv-01")
+    assert (p["estop_signal_enabled"], p["di_estop"], p["estop_active_high"]) == (True, 8, False)
+    assert (p["estop_confirm_scans"], p["estop_reset_timeout_s"]) == (30, 3.0)
+
+
+def test_the_adapter_takes_the_loaded_profile_s_signal():
+    ad = panel_io.PanelAdapter()
+    assert ad.estop_signal_enabled is config.PANEL_ESTOP_SIGNAL_ENABLED
+    assert (ad.estop_confirm_scans, ad.estop_active_high) == (config.PANEL_ESTOP_CONFIRM_SCANS, HIGH)
 
 
 def test_a_bypassed_signal_is_never_read():
-    """DI09 HIGH for ten valid scans: estop_ok stays True, no DI09 note, and the machine never
+    """Pressed for ten valid scans: estop_ok stays True, no E-stop note, and the machine never
     leaves NORMAL. The raw level is ignored, not inverted."""
     ad, e = _adapter(estop_signal_enabled=False), emergency.Emergency(3.0)
     notes = []
@@ -64,29 +90,38 @@ def test_panel_node_logs_the_bypass():
     assert "PANEL_ESTOP_SIGNAL_ENABLED" in src and "BYPASSED" in src
 
 
-def test_the_profile_wires_di09_active_high_with_a_two_scan_filter():
-    assert config.PANEL_DI_ESTOP == 9 and config.PANEL_ESTOP_ACTIVE_HIGH is True
-    assert (config.PANEL_ESTOP_CONFIRM_SCANS, config.PANEL_ESTOP_RESET_TIMEOUT_S) == (2, 3.0)
-    ad = panel_io.PanelAdapter(estop_signal_enabled=True)
-    assert (ad.estop_confirm_scans, ad.estop_active_high) == (2, True)
+def test_a_1_s_false_drop_is_filtered_at_30_scans():
+    """The 2026-11-29 lap: DI08 read pressed for 20 scans (1.0 s) with nothing pressed. At 30 it
+    never becomes an emergency; a real press is one after 30 scans (1.5 s at 20 Hz)."""
+    ad = panel_io.PanelAdapter(debounce_scans=2, estop_confirm_scans=30, estop_signal_enabled=True)
+    for _ in range(2):
+        ad.tick(_snap(_di()))
+    for _ in range(20):
+        assert ad.tick(_snap(_di(pressed=True))).estop_ok
+    for _ in range(3):
+        ad.tick(_snap(_di()))
+    for k in range(30):
+        f = ad.tick(_snap(_di(pressed=True)))
+        assert f.estop_ok is (k < 29), k
+    assert NOTE + " ACTIVE" in f.changed
 
 
 def test_active_needs_confirm_scans_and_clear_needs_debounce():
-    """One HIGH scan (a Q3 test pulse) is not an emergency; two are. Clearing needs
-    debounce_scans LOW scans."""
+    """One pressed scan (a Q3 test pulse) is not an emergency; two are. Clearing needs
+    debounce_scans released scans."""
     ad = _adapter()
     f = ad.tick(_snap(_di()))
     f = ad.tick(_snap(_di()))  # the first valid image: clear, no boot-time emergency
-    assert f.valid and f.estop_ok and "E-stop signal (DI09) clear" in f.changed
+    assert f.valid and f.estop_ok and NOTE + " clear" in f.changed
     f = ad.tick(_snap(_di(pressed=True)))
-    assert f.estop_ok, "one HIGH scan is filtered"
+    assert f.estop_ok, "one pressed scan is filtered"
     f = ad.tick(_snap(_di()))
     assert f.estop_ok and not f.changed
     ad.tick(_snap(_di(pressed=True)))
     f = ad.tick(_snap(_di(pressed=True)))
-    assert not f.estop_ok and "E-stop signal (DI09) ACTIVE" in f.changed
+    assert not f.estop_ok and NOTE + " ACTIVE" in f.changed
     f = ad.tick(_snap(_di()))
-    assert not f.estop_ok, "one LOW scan after a press is not believed"
+    assert not f.estop_ok, "one released scan after a press is not believed"
     f = ad.tick(_snap(_di()))
     assert f.estop_ok
     f = ad.tick(_snap(_di(), new=False))  # the same acquisition republished
@@ -106,21 +141,23 @@ def test_a_dio_gap_holds_the_signal_as_it_was():
     assert not f.valid and not f.estop_ok, "pressed stays pressed while blind"
 
 
-def test_a_broken_wire_reads_normal():
-    """Owner 2026-11-16: LOW / no signal = normal. The signal is informational; STO is the
-    Flexi Soft's in hardware, so the PC does not make a wire break an emergency."""
-    ad = _adapter()
+@pytest.mark.parametrize("active_high", [True, False])
+def test_a_broken_wire_reads_as_the_wiring_says(active_high):
+    """A broken wire reads LOW. Active-high (agv-02, owner 2026-11-16): LOW = normal, the PC does
+    not make a wire break an emergency. Active-low (agv-01 kyb): LOW = pressed or wire broken.
+    Either way the signal is informational: STO is the Flexi Soft's, in hardware."""
+    ad = _adapter(estop_active_high=active_high)
     for _ in range(4):
-        f = ad.tick(_snap(_di(pressed=False)))
-    assert f.valid and f.estop_ok
+        f = ad.tick(_snap(_di(level=False)))
+    assert f.valid and f.estop_ok is active_high
 
 
 def test_the_polarity_is_the_profile_s():
     """A bench that finds the Flexi Soft driving Q3 the other way round flips
     panel.estop_active_high; no code change."""
-    ad = _adapter(estop_active_high=False)
+    ad = _adapter(estop_active_high=not HIGH)
     for _ in range(3):
-        f = ad.tick(_snap(_di(pressed=True)))  # DI09 HIGH = OK in that wiring
+        f = ad.tick(_snap(_di(pressed=True)))  # the profile's pressed level = OK in that wiring
     assert f.valid and f.estop_ok
     for _ in range(2):
         f = ad.tick(_snap(_di(pressed=False)))
@@ -214,7 +251,7 @@ def test_the_machine_runs_on_the_adapter_s_frames():
     step(False)
     assert e.state == NORMAL
     step(True, sto=True)
-    assert e.state == NORMAL, "one HIGH scan"
+    assert e.state == NORMAL, "one pressed scan"
     step(True, sto=True)
     assert e.state == ACTIVE
     step(False, sto=True)
@@ -227,7 +264,8 @@ def test_the_machine_runs_on_the_adapter_s_frames():
 
 
 def test_panel_state_appends_the_kyb_contract():
-    msg = pathlib.Path(panel_io.__file__).parents[2] / "amr_interfaces" / "msg" / "PanelState.msg"
+    # From this file, not panel_io: run alone, panel_io resolves into amr_ws/build (no msg/ there).
+    msg = pathlib.Path(__file__).resolve().parents[2] / "amr_interfaces" / "msg" / "PanelState.msg"
     lines = [ln.split("#")[0].split() for ln in msg.read_text(encoding="utf-8").splitlines()]
     fields = [ln for ln in lines if ln and "=" not in ln[1]]
     assert fields[-2:] == [["bool", "estop_ok"], ["uint8", "emergency"]], "appended: never inserted"

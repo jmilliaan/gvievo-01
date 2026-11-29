@@ -61,6 +61,10 @@ NAMES = {
 }
 STO_STATE = "Switch on disabled"  # CiA-402, both drives while the Flexi Soft holds HWTO
 STO_LINKS = ("standby", "armed")  # drive_node link states whose drive states are evidence
+# ControlLease.inhibit_reason while the supervisor withholds every class for the E-stop. A lease
+# withdrawn for this reason is the E-stop's hold, not a takeover (2026-11-29, owner: an E-stop
+# never ends a run; a line run faulted "LEASE_LINE withdrawn" 40 ms after its E-stop hold).
+LEASE_REASON = "emergency stop"
 
 
 def sto_held(left_state: str, right_state: str, link_state: str, age_s: float | None,

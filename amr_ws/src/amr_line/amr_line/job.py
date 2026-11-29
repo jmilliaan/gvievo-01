@@ -222,6 +222,10 @@ class Inputs:
     # read the panel. Unlike a stale image (debounced through panel_valid), this holds at
     # once (WP-A2). Defaulted so callers that predate it are unchanged.
     panel_link_lost: bool = False
+    # The fresh lease withholds LINE for the E-stop (inhibit_reason emergency.LEASE_REASON): the
+    # supervisor's no-motion layer, not a takeover. It can arrive before the panel's own E-stop
+    # image does, so it holds `estop` by itself (2026-11-29, owner: an E-stop never ends a run).
+    lease_emergency: bool = False
     # DriveStatus.link_state ("" = unknown: no check) and .operational (None = unknown).
     # A link FAULT holds at once whatever the cached statuswords say (WP-A4).
     drive_link: str = ""
@@ -984,7 +988,11 @@ class FollowJob:
         leave the run entitled to resume the moment the mux re-opens."""
         if i.panel_valid and not i.panel_auto:
             return "manual takeover: selector left AUTO"
+        # The supervisor withholds every class during the E-stop (emergency plan Part B) and
+        # grants them back at NORMAL: that withdrawal is the E-stop's hold, never the run's end.
         if i.authority is not None and not (i.lease_allowed & i.lease_line):
+            if i.emergency or i.lease_emergency:
+                return ""
             return "LEASE_LINE withdrawn by the supervisor"
         return ""
 
@@ -1115,8 +1123,9 @@ class FollowJob:
             self.state = FAULT
             return 0.0, 0.0
 
-        # The E-stop, known from DI09 (E5): never the end of the run.
-        if i.emergency:
+        # The E-stop, known from DI09 (E5) or from the supervisor's E-stop lease: never the end
+        # of the run.
+        if i.emergency or i.lease_emergency:
             out = self._emergency(i)
             if out is not None:
                 return out

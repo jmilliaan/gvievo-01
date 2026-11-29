@@ -210,7 +210,7 @@ commissioning and RFID. main added station call, the position engine and NORMAL+
 
 ## 7. Vehicle acceptance (wheels on the ground, area clear)
 
-1. Idle, MANUAL: E-stop → banner on every page within 0.2 s, jog does nothing. Release, Reset →
+1. Idle, MANUAL: E-stop → banner on every page within 1.5 s (agv-01 `panel.estop_confirm_scans` 30, 2026-11-29; STO is immediate), jog does nothing. Release, Reset →
    banner clears. Jog works only after the pendant has been released once.
 2. Jogging with the pendant held: E-stop → stops on STO. Keep the pendant held through release and
    Reset. The vehicle must not move.

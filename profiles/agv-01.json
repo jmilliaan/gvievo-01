@@ -165,7 +165,7 @@
     "estop_signal_enabled": true,
     "di_estop": 8,
     "estop_active_high": false,
-    "estop_confirm_scans": 2,
+    "estop_confirm_scans": 30,
     "estop_reset_timeout_s": 3.0
   },
   "pendant": {

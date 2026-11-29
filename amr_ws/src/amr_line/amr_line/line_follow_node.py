@@ -881,6 +881,11 @@ class LineFollowNode(LeanNode):
             # guess stands): also for a PanelState built before the field, and while the E-stop
             # signal is bypassed (panel.estop_signal_enabled false, emergency-suite plan §9).
             emergency=emergency.reading(self._panel, panel_ok),
+            lease_emergency=bool(
+                authority is not None
+                and not (allowed & ControlLease.LINE)
+                and self._lease.inhibit_reason == emergency.LEASE_REASON
+            ),
             supply_v=getattr(self, "_supply_v", ()) if self._drives_fresh(now) else (),
         )
 

@@ -248,8 +248,8 @@ def test_config_profile():
             lambda d: d["panel"].update(di_estop_ok=9), "unknown key")
     refuses("an E-stop confirm filter of 0 scans is refused",
             lambda d: d["panel"].update(estop_confirm_scans=0), "estop_confirm_scans")
-    refuses("an E-stop confirm filter over 0.2 s of scans is refused",
-            lambda d: d["panel"].update(estop_confirm_scans=5), "estop_confirm_scans")
+    refuses("an E-stop confirm filter over 2.0 s of scans is refused",
+            lambda d: d["panel"].update(estop_confirm_scans=41), "estop_confirm_scans")
     refuses("a reset timeout under 0.5 s is refused",
             lambda d: d["panel"].update(estop_reset_timeout_s=0.2), "estop_reset_timeout_s")
     refuses("a reset timeout over 30 s is refused",

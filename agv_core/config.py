@@ -114,7 +114,9 @@ panel.di_estop / estop_active_high / estop_confirm_scans / estop_reset_timeout_s
 
     estop_confirm_scans: the signal must read active this many consecutive valid scans before
     the PC calls it an emergency (kyb, 2026-11-02: one-scan Q3 test pulses tripped it). Capped
-    at 0.2 s of scans. Clearing needs debounce_scans. This filters only the PC's picture: STO is
+    at 2.0 s of scans (2026-11-29, owner: agv-01 30 scans = 1.5 s, after a 1.0 s false DI08 drop
+    mid-corner with the safety chain closed and the drives still armed). Clearing needs
+    debounce_scans. This filters only the PC's picture: STO is
     the Flexi Soft's, in hardware, and nothing here delays it.
 
     estop_reset_timeout_s: after a Reset with the signal clear, how long the drives may stay in
@@ -1261,10 +1263,10 @@ def _validate(ns):
           f"panel.di_estop ({g('PANEL_DI_ESTOP')}) must be a COM1 input DI08-DI0F (8..15) "
           "while panel.enabled: Q3 sources 24 V, which COM0 (DI00-DI07) does not read")
     # The confirm filter delays only the PC's picture (never the Flexi Soft's STO): cap it so a
-    # real press is still seen within 0.2 s.
+    # real press is still named within 2.0 s (2026-11-29, owner: was 0.2 s).
     check(1 <= g("PANEL_ESTOP_CONFIRM_SCANS")
-          and g("PANEL_ESTOP_CONFIRM_SCANS") * g("DIO_SCAN_PERIOD_S") <= 0.2 + 1e-9,
-          "panel.estop_confirm_scans must be >= 1 and at most 0.2 s of DIO scans")
+          and g("PANEL_ESTOP_CONFIRM_SCANS") * g("DIO_SCAN_PERIOD_S") <= 2.0 + 1e-9,
+          "panel.estop_confirm_scans must be >= 1 and at most 2.0 s of DIO scans")
     check(0.5 <= g("PANEL_ESTOP_RESET_TIMEOUT_S") <= 30.0,
           "panel.estop_reset_timeout_s must be in 0.5..30 s")
     check(g("PANEL_DEBOUNCE_SCANS") >= 1, "panel.debounce_scans must be >= 1")

@@ -38,7 +38,7 @@ from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallb
 from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
 from std_srvs.srv import Trigger
 
-from amr_base import drive_state
+from amr_base import drive_state, emergency
 from amr_base.gating import LEASE_AUTONOMOUS, LEASE_COMMISSIONING, LEASE_LINE, LEASE_MANUAL
 from amr_base.lean_node import LeanNode
 from amr_base.qos import LATCHED, RELIABLE_1
@@ -417,7 +417,7 @@ class Supervisor(LeanNode):
         elif self._exec_stale and self.mode not in (fsm.FAULT, fsm.STOPPING):
             m.inhibit_reason = "supervisor executor stalled"
         elif self._emergency(self._now()) and self.txn is None and self.mode not in (fsm.FAULT, fsm.STOPPING):
-            m.inhibit_reason = "emergency stop"
+            m.inhibit_reason = emergency.LEASE_REASON
         else:
             m.inhibit_reason = self.phase or fsm.MODE_NAMES[self.mode]
         return m
