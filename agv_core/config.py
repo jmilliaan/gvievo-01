@@ -519,6 +519,17 @@ _SCHEMA = {
         # gain_blend_s went with the slow zone's gains.
         "ramp_accel_rpm_s":    ("RAMP_ACCEL_RPM_S", float),
         "ramp_jerk_rpm_s2":    ("RAMP_JERK_RPM_S2", float),
+        # Speeding up (2026-11-29, owner): its own softer ramp. ramp_accel_rpm_s / ramp_jerk_rpm_s2
+        # above stay the slow-down ramp; high_ramp_up_s spreads NORMAL -> HIGH (high_ramp_s stays
+        # HIGH -> NORMAL and the trip envelope's deceleration). Equal values = the old single ramp.
+        "ramp_up_accel_rpm_s": ("RAMP_UP_ACCEL_RPM_S", float),
+        "ramp_up_jerk_rpm_s2": ("RAMP_UP_JERK_RPM_S2", float),
+        "high_ramp_up_s":      ("HIGH_RAMP_UP_S", float),
+        # Start limit (2026-11-29, owner): for start_limit_s after the wheels start moving in AUTO -
+        # every RUNNING entry (Start, every resume incl. after a safety stop, a field auto-resume, a
+        # departure) - the line ceiling is at most start_limit_mps. start_limit_s 0 = off.
+        "start_limit_mps":     ("START_LIMIT_MPS", float),
+        "start_limit_s":       ("START_LIMIT_S", float),
         "sensor_max_mm":       ("SENSOR_MAX_MM", float),
         "sensor_max_step_mm":  ("SENSOR_MAX_STEP_MM", float),
         "line_loss_grace_m":   ("LINE_LOSS_GRACE_M", float),
@@ -1326,6 +1337,16 @@ def _validate(ns):
     check(g("HIGH_K_RATIO") > 0 and g("HIGH_KD") >= 0,
           "autopilot: need high_k_ratio > 0 and high_kd >= 0")
     check(0.5 <= g("HIGH_RAMP_S") <= 10, "autopilot.high_ramp_s must be in [0.5, 10] s")
+    # The speed-up ramp may only be gentler than the slow-down one, never harder.
+    check(0 < g("RAMP_UP_ACCEL_RPM_S") <= g("RAMP_ACCEL_RPM_S"),
+          "autopilot.ramp_up_accel_rpm_s must be in (0, ramp_accel_rpm_s]")
+    check(0 < g("RAMP_UP_JERK_RPM_S2") <= g("RAMP_JERK_RPM_S2"),
+          "autopilot.ramp_up_jerk_rpm_s2 must be in (0, ramp_jerk_rpm_s2]")
+    check(g("HIGH_RAMP_S") <= g("HIGH_RAMP_UP_S") <= 10,
+          "autopilot.high_ramp_up_s must be in [high_ramp_s, 10] s")
+    check(0 <= g("START_LIMIT_S") <= 30, "autopilot.start_limit_s must be in [0, 30] s (0 = off)")
+    check(0 < g("START_LIMIT_MPS") * g("RPM_PER_MPS") <= g("AUTO_RPM"),
+          "autopilot.start_limit_mps must be in (0, auto_rpm as m/s]: it only ever lowers the speed")
     check(0 < g("CURVE_GUARD_KAPPA") <= 2,
           "autopilot.curve_guard_kappa must be in (0, 2] 1/m")
     check(0 < g("CURVE_GUARD_E_MM") < g("SENSOR_MAX_MM"),

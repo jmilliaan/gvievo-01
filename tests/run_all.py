@@ -181,7 +181,9 @@ MODULES = [
 #   refused when missing / a string / 0, and true loads.
 # - 1 (2026-11-23, gvievo-ce kyb unit): no Manual Arm input (its "on di_auto" E-stop refusal went with it).
 # + 4 (2026-11-23, gvievo-ce): imu.max_bias_deg_s ported from gvievo-sub fbc69aa (test_config).
-EXPECTED_CHECKS = 994
+# + 5 (2026-11-29, owner): test_config - speed-up ramp only softer (accel, jerk, high_ramp_up_s) and
+#   the start limit (start_limit_mps above NORMAL, negative start_limit_s) refused.
+EXPECTED_CHECKS = 999
 
 
 # An exception on a helper thread only prints a traceback by default - the

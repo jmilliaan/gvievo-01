@@ -350,6 +350,12 @@ class FollowJob:
         # tape was last seen, which is a different question. Integrated here.
         self.followed_m = 0.0
         self._resume_at = None
+        # Start limit (2026-11-29, owner): the line ceiling is at most autopilot.start_limit_mps for
+        # start_limit_s after every entry into RUNNING - the wheels start moving: a Start, every
+        # resume (after a safety stop too), a field auto-resume, a departure. Seen at the top of
+        # the tick after the one that entered RUNNING. MANUAL is not the job's and is not limited.
+        self._limit_state = IDLE    # self.state at the top of the previous tick
+        self._limit_until = None    # now-clock end of the current start limit, None = none
         self._premove = None        # {"kind", "since", "back"} while ARMED
         self.diag = {}
         self._counts_ref = None     # encoder counts at the last tick, for wheel travel
@@ -1058,6 +1064,7 @@ class FollowJob:
         """Returns (left_rpm, right_rpm). Zero unless actually following."""
         # Every state, MANUAL jogs included: this is how "at Home" is proven.
         self.odometer.update(i.now, i.rfid, i.counts, i.counts_per_rev)
+        self._start_limit_edge(i.now)
         self._loc = i.loc
         self._markers_tick(i.markers)
         self.step_m = self._wheel_travel(i)
@@ -1195,6 +1202,27 @@ class FollowJob:
             return self._run(i)
 
         return 0.0, 0.0
+
+    def _start_limit_edge(self, now):
+        """A fresh entry into RUNNING (the previous tick's top saw anything else) starts the limit."""
+        if self.state == RUNNING and self._limit_state != RUNNING and config.START_LIMIT_S > 0:
+            self._limit_until = now + config.START_LIMIT_S
+        elif self.state != RUNNING:
+            self._limit_until = None
+        self._limit_state = self.state
+
+    def start_limit_left(self, now):
+        """Seconds of the start limit still to run (0.0 when none)."""
+        return 0.0 if self._limit_until is None else max(0.0, self._limit_until - now)
+
+    def _start_limit_rpm(self, now):
+        """The start limit's ceiling in r/min while it runs, else None."""
+        if self._limit_until is None:
+            return None
+        if now >= self._limit_until:
+            self._limit_until = None
+            return None
+        return config.START_LIMIT_MPS * config.RPM_PER_MPS
 
     def _hold_tick(self, i: Inputs, pre):
         """Wait for the cause to clear, then resume - or wait for a human."""
@@ -1631,9 +1659,13 @@ class FollowJob:
             from agv_core import config as vehicle  # noqa: PLC0415
             cruise_rpm = vehicle.CORNER_RPM if cruise_rpm is None else min(cruise_rpm, vehicle.CORNER_RPM)
             urgent_rate = SHED_FRACTION * float(vehicle.RAMP["auto"]["decel"])
+        limit = self._start_limit_rpm(i.now)
+        if limit is not None:
+            cruise_rpm = limit if cruise_rpm is None else min(cruise_rpm, limit)
         left, right, diag = self.f.update(i.sensor, i.sensor_age_s, i.dt, not stopping, choice, high,
                                           cruise_rpm=cruise_rpm, change_rate=t.change_rate(),
                                           urgent_rate=urgent_rate, rolling=self.corner.active)
+        diag["start_limit_s"] = self.start_limit_left(i.now)
         self.diag = diag
         t.speed.settled(diag["v_base"])
         left, right = self._corner_shape(i, diag, left, right, stopping)

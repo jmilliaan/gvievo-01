@@ -36,6 +36,11 @@ def recorded_plant(monkeypatch):
     from agv_core import config  # noqa: PLC0415
 
     monkeypatch.setattr(config, "AUTO_HIGH_RPM", config.AUTO_RPM * RECORDED_HIGH_RATIO)
+    # The follower's own copy too (amr_line.runtime): a profile HIGH below the recording's (1.6,
+    # 2026-11-29) would otherwise cap the follower under the recorded ceiling.
+    from amr_line import runtime  # noqa: PLC0415
+
+    monkeypatch.setattr(runtime, "AUTO_HIGH_RPM", config.AUTO_RPM * RECORDED_HIGH_RATIO)
 
 
 def _traced(w):

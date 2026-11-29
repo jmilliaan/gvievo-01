@@ -500,6 +500,20 @@ def test_config_profile():
             lambda d: d["autopilot"].update(curve_guard_e_mm=150.0), "curve_guard_e_mm")
     refuses("a zero high ramp is refused",
             lambda d: d["autopilot"].update(high_ramp_s=0.0), "high_ramp_s")
+    # 2026-11-29: the speed-up ramp only softer than the slow-down one; the start limit only lowers.
+    refuses("a speed-up accel above ramp_accel_rpm_s is refused",
+            lambda d: d["autopilot"].update(ramp_up_accel_rpm_s=d["autopilot"]["ramp_accel_rpm_s"] + 1),
+            "ramp_up_accel_rpm_s")
+    refuses("a speed-up jerk above ramp_jerk_rpm_s2 is refused",
+            lambda d: d["autopilot"].update(ramp_up_jerk_rpm_s2=d["autopilot"]["ramp_jerk_rpm_s2"] + 1),
+            "ramp_up_jerk_rpm_s2")
+    refuses("high_ramp_up_s below high_ramp_s is refused",
+            lambda d: d["autopilot"].update(high_ramp_up_s=d["autopilot"]["high_ramp_s"] - 0.1),
+            "high_ramp_up_s")
+    refuses("a start limit above NORMAL is refused",
+            lambda d: d["autopilot"].update(start_limit_mps=0.6), "start_limit_mps")
+    refuses("a negative start_limit_s is refused",
+            lambda d: d["autopilot"].update(start_limit_s=-1.0), "start_limit_s")
     refuses("a U-turn window with min >= max is refused",
             lambda d: d["autopilot"].update(u_turn_min_deg=230.0), "u_turn_min_deg")
     refuses("a gyro U-turn gate past 180 deg is refused",

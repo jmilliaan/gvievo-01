@@ -264,10 +264,22 @@ class LineFollower:
         built at the jerk limit: building 1.0 m/s^2 at 4000 r/min/s^2 takes 0.8 s and
         ~0.2 m more than the 0.5 m an outer-tag exit has before the corner.
         """
-        limit = config.RAMP_ACCEL_RPM_S if accel_limit is None else accel_limit
-        if accel_limit is None and rate_limit is not None and rate_limit > 0:
-            limit = min(limit, rate_limit)
         err = target_rpm - self._v_rpm
+        # Speeding up has its own, softer ramp (2026-11-29, owner: every speed-up ~40 % longer and
+        # smoother): ramp_up_accel_rpm_s / ramp_up_jerk_rpm_s2, and NORMAL -> HIGH spread over
+        # high_ramp_up_s instead of high_ramp_s. Slowing down keeps the profile's ramp and
+        # high_ramp_s, so no stop, sensor loss or HIGH exit gets longer. Not for a caller's own
+        # accel_limit (a measured stop) or no_jerk (a late HIGH exit): those are decelerations.
+        up = accel_limit is None and not no_jerk and err > 0.0 and self._v_rpm >= 0.0
+        jerk = config.RAMP_UP_JERK_RPM_S2 if up else config.RAMP_JERK_RPM_S2
+        if accel_limit is None:
+            limit = config.RAMP_UP_ACCEL_RPM_S if up else config.RAMP_ACCEL_RPM_S
+        else:
+            limit = accel_limit
+        if accel_limit is None and rate_limit is not None and rate_limit > 0:
+            if up:
+                rate_limit *= config.HIGH_RAMP_S / config.HIGH_RAMP_UP_S
+            limit = min(limit, rate_limit)
         a_want = _clamp(err / dt, -limit, limit)
         if no_jerk:
             self._a_rpm_s = a_want
@@ -283,10 +295,10 @@ class LineFollower:
             # at `limit` until the overshoot clamp below cut it to zero in one tick
             # (~14 m/s^3 at 0.75 m/s). A measured station stop keeps the constant
             # rate it was solved for: tapering it would carry the vehicle past the tag.
-            half = 0.5 * config.RAMP_JERK_RPM_S2 * dt
-            taper = math.sqrt(half * half + 2.0 * config.RAMP_JERK_RPM_S2 * abs(err)) - half
+            half = 0.5 * jerk * dt
+            taper = math.sqrt(half * half + 2.0 * jerk * abs(err)) - half
             a_want = _clamp(a_want, -taper, taper)
-        step = config.RAMP_JERK_RPM_S2 * dt
+        step = jerk * dt
         self._a_rpm_s += _clamp(a_want - self._a_rpm_s, -step, step)
         self._v_rpm += self._a_rpm_s * dt
         # The jerk limit makes the acceleration lag, which would otherwise let
