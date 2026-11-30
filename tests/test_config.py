@@ -498,6 +498,11 @@ def test_config_profile():
             lambda d: d["autopilot"].update(auto_high_ratio=1.7, auto_plus_ratio=1.7), "auto_plus_ratio")
     refuses("a curve guard error limit beyond the sensor range is refused",
             lambda d: d["autopilot"].update(curve_guard_e_mm=150.0), "curve_guard_e_mm")
+    refuses("a curve guard window over 1 m is refused",
+            lambda d: d["autopilot"].update(curve_guard_window_m=1.5), "curve_guard_window_m")
+    refuses("an area curve limit above the guard's is refused",
+            lambda d: d["autopilot"].update(area_curve_kappa=d["autopilot"]["curve_guard_kappa"] + 0.1),
+            "area_curve_kappa")
     refuses("a zero high ramp is refused",
             lambda d: d["autopilot"].update(high_ramp_s=0.0), "high_ramp_s")
     # 2026-11-29: the speed-up ramp only softer than the slow-down one; the start limit only lowers.

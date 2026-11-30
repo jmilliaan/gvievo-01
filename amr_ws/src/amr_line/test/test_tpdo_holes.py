@@ -148,7 +148,7 @@ def test_a_stale_reading_with_no_open_episode_says_nothing():
 def test_a_frozen_gyro_cannot_keep_high_through_a_corner():
     w = _at_high()
     w.yaw = 0.0                           # the gyro reads nothing...
-    w.drive(0.1, curve_yaw_rate=1.0)      # ...the wheels turn ~1.2 1/m: a corner
+    w.drive(0.5, curve_yaw_rate=1.0)      # ...the wheels turn ~1.2 1/m: a corner, past the 0.3 m window
     assert not w.job.tape.speed.high and "curve guard" in w.job.tape.speed.reason
 
 

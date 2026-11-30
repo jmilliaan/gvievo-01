@@ -137,7 +137,8 @@ class TapeRun:
         self.speed = speed_zone.SpeedZone(m["HIGH_ZONE"], normal_rpm=vehicle.AUTO_RPM,
                                           rpm_per_mps=vehicle.RPM_PER_MPS,
                                           drive_decel_rpm_s=vehicle.DECEL_RPM_S)
-        self.guard = speed_zone.CurveGuard(vehicle.CURVE_GUARD_KAPPA, vehicle.CURVE_GUARD_E_MM)
+        self.guard = speed_zone.CurveGuard(vehicle.CURVE_GUARD_KAPPA, vehicle.CURVE_GUARD_E_MM,
+                                            window_m=vehicle.CURVE_GUARD_WINDOW_M)
         self.fault: str | None = None
         self.link_lost: str | None = None
         self.stop: dict | None = None

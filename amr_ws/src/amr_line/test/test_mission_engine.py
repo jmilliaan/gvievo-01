@@ -616,7 +616,7 @@ def test_outer_while_high_drops_at_the_urgent_rate():
 def test_the_curve_guard_drops_high_on_measured_curvature():
     w = _at_high()
     w.yaw = 1.0                     # ~1.2 1/m at 0.85 m/s: a corner
-    w.drive(0.1)
+    w.drive(0.5)                    # past curve_guard_window_m (0.3 m, 2026-11-30)
     assert not w.job.tape.speed.high and "curve guard" in w.job.tape.speed.reason
     assert w.job.tape.speed.exit_rate is not None, "an urgent drop"
 

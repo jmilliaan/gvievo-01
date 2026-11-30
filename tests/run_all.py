@@ -183,7 +183,9 @@ MODULES = [
 # + 4 (2026-11-23, gvievo-ce): imu.max_bias_deg_s ported from gvievo-sub fbc69aa (test_config).
 # + 5 (2026-11-29, owner): test_config - speed-up ramp only softer (accel, jerk, high_ramp_up_s) and
 #   the start limit (start_limit_mps above NORMAL, negative start_limit_s) refused.
-EXPECTED_CHECKS = 999
+# + 2 (2026-11-30, owner): test_config - curve_guard_window_m over 1 m and area_curve_kappa above
+#   curve_guard_kappa refused.
+EXPECTED_CHECKS = 1001
 
 
 # An exception on a helper thread only prints a traceback by default - the

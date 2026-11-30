@@ -118,7 +118,7 @@ def area_ranges(segments, areas, step=AREA_STEP_M, min_len=AREA_MIN_M, kappa_max
     and contiguous across segments.
 
     Curved tape and the CURVE_SETTLE_M after it are outside every area (curved()); kappa_max
-    defaults to the profile's curve guard limit. A stretch inside ANY area shorter than min_len (an
+    defaults to the profile's autopilot.area_curve_kappa. A stretch inside ANY area shorter than min_len (an
     area's corner clipping a curve) is no zone. Inside a stretch each sample takes the slowest kind
     among the areas holding it (ties: the first id), and every change of (kind, id) starts a new
     zone, whatever its length: the slower area always wins. Zones within one stretch touch end to
@@ -129,7 +129,7 @@ def area_ranges(segments, areas, step=AREA_STEP_M, min_len=AREA_MIN_M, kappa_max
     if not shapes:
         return []
     samples = _samples(segments, step)
-    bent = curved(samples, vehicle.CURVE_GUARD_KAPPA if kappa_max is None else kappa_max)
+    bent = curved(samples, vehicle.AREA_CURVE_KAPPA if kappa_max is None else kappa_max)
     stretches, run = [], None                   # run: [(S, label)] of the stretch being followed
     for (S, x, y, _h), off in zip(samples, bent, strict=True):
         label = None if off else next(

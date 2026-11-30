@@ -513,6 +513,12 @@ _SCHEMA = {
         "high_ramp_s":         ("HIGH_RAMP_S", float),
         "curve_guard_kappa":   ("CURVE_GUARD_KAPPA", float),
         "curve_guard_e_mm":    ("CURVE_GUARD_E_MM", float),
+        # 2026-11-30 (owner): the guard trips only after its limit held this far of travel (was a
+        # fixed 0.05 m): a weave on straight tape peaks for less, a real corner lasts longer.
+        "curve_guard_window_m": ("CURVE_GUARD_WINDOW_M", float),
+        # 2026-11-30: the curvature that keeps tape out of a map speed area (trip_route.area_ranges),
+        # apart from curve_guard_kappa so raising the guard limit does not move any zone.
+        "area_curve_kappa":    ("AREA_CURVE_KAPPA", float),
         # The RFID speed toggle tags and their lockout moved to the mission's tag
         # table (2026-10-08, agv_core.mission v2), and the toggle itself became the
         # mission's high zone (v2.1), cued by MLS markers since v2.2 (2026-10-09).
@@ -1349,6 +1355,10 @@ def _validate(ns):
           "autopilot.start_limit_mps must be in (0, auto_rpm as m/s]: it only ever lowers the speed")
     check(0 < g("CURVE_GUARD_KAPPA") <= 2,
           "autopilot.curve_guard_kappa must be in (0, 2] 1/m")
+    check(0 < g("CURVE_GUARD_WINDOW_M") <= 1.0,
+          "autopilot.curve_guard_window_m must be in (0, 1] m")
+    check(0 < g("AREA_CURVE_KAPPA") <= g("CURVE_GUARD_KAPPA"),
+          "autopilot.area_curve_kappa must be in (0, curve_guard_kappa]: a zone may not reach tape the guard calls a curve")
     check(0 < g("CURVE_GUARD_E_MM") < g("SENSOR_MAX_MM"),
           "autopilot.curve_guard_e_mm must be in (0, sensor_max_mm)")
     check(0 < g("U_TURN_MIN_DEG") < g("U_TURN_MAX_DEG") <= 270,

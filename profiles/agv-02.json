@@ -36,6 +36,8 @@
     "high_ramp_s": 2.0,
     "curve_guard_kappa": 0.25,
     "curve_guard_e_mm": 40.0,
+    "curve_guard_window_m": 0.05,
+    "area_curve_kappa": 0.25,
     "ramp_accel_rpm_s": 950.0,
     "ramp_jerk_rpm_s2": 4000.0,
     "ramp_up_accel_rpm_s": 950.0,
