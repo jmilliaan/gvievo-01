@@ -769,6 +769,21 @@ class LineFollowNode(LeanNode):
     def _on_mux(self, m: MuxState) -> None:
         self._mux_scale, self._mux_t = float(m.speed_scale), time.monotonic()
 
+    def _effort(self, now: float) -> dict:
+        """The drives' measured motor r/min and torque % (driver terms, like the setpoints) from a
+        FRESH /wheel_states, for the run logs: {rpm_l, rpm_r, tq_l, tq_r}, None where unknown."""
+        w = self._wheels
+        fresh = w is not None and self._wheels_t is not None and now - self._wheels_t <= self.wheels_fresh
+        out = {}
+        for key, field in (("rpm_l", "left_motor_rpm"), ("rpm_r", "right_motor_rpm"),
+                           ("tq_l", "left_torque_pct"), ("tq_r", "right_torque_pct")):
+            v = float(getattr(w, field, math.nan)) if fresh else math.nan
+            if not math.isfinite(v):
+                out[key] = None
+            else:
+                out[key] = int(round(v)) if key.startswith("rpm") else round(v, 1)
+        return out
+
     def _wheel_twist(self, now: float):
         """(v, wz) of a FRESH, valid /wheel_states from the drives' own velocities (606Ch), or
         None. It replaced /odom_raw here (WP-C6): the same wheels, one subscription fewer."""
@@ -1039,12 +1054,14 @@ class LineFollowNode(LeanNode):
         d = self.job.diag or {}
         u = self.job.tape.uturn_snapshot() or {}
         state = self.job.state
+        e = self._effort(now)
         self.flight.add(
             t=f"{now:.3f}", job=lj.STATE_NAMES[state], engine=d.get("state", ""),
             nlcp=sensor.get("nlcp"), level=sensor.get("track_level"),
             tracks_mm=" ".join(str(t.get("pos_mm")) for t in sensor.get("tracks") or ()),
             has_track=d.get("has_track"), e_used_mm=d.get("e_used"),
             v_base_rpm=f"{d.get('v_base', 0.0):.0f}", left_rpm=f"{left:.0f}", right_rpm=f"{right:.0f}",
+            left_rpm_act=e["rpm_l"], right_rpm_act=e["rpm_r"], left_tq_pct=e["tq_l"], right_tq_pct=e["tq_r"],
             kink=(self.job.kink or {}).get("direction", "") or (
                 f"roll-{self.job.corner.direction}" if self.job.corner.active else ""),
             uturn=(u.get("phase") or "") if u.get("active") else "",
@@ -1140,6 +1157,7 @@ class LineFollowNode(LeanNode):
                 v_base=d.get("v_base"), left=round(left, 1), right=round(right, 1),
                 wl=None if w is None else round(w.left_vel_rad_s, 3),
                 wr=None if w is None else round(w.right_vel_rad_s, 3),
+                **self._effort(now),  # rpm_l, rpm_r, tq_l, tq_r: measured, driver terms
                 kink=(job.kink or {}).get("direction", ""),
                 uturn=(u.get("phase") or "") if u.get("active") else "",
                 travel=round(job.followed_m, 3), S=loc.get("S"), sigma=loc.get("sigma"), leg=loc.get("leg"),

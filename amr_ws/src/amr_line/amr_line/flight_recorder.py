@@ -17,7 +17,8 @@ import time
 from agv_core import fsutil
 
 FIELDS = ("t", "job", "engine", "nlcp", "tracks_mm", "level", "has_track", "e_used_mm",
-          "v_base_rpm", "left_rpm", "right_rpm", "kink", "uturn", "travel_m", "S_m", "sigma_m", "intent",
+          "v_base_rpm", "left_rpm", "right_rpm", "left_rpm_act", "right_rpm_act", "left_tq_pct",
+          "right_tq_pct", "kink", "uturn", "travel_m", "S_m", "sigma_m", "intent",
           "note")
 
 

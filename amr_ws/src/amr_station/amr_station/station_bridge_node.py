@@ -31,7 +31,7 @@ from agv_core import config as vehicle_config
 from amr_base import emergency, health_pub
 from amr_base.lean_node import LeanNode, run
 from amr_base.qos import LATCHED, RELIABLE_1
-from amr_interfaces.msg import Event, LineState, ModeState, MuxState, OrderState, PanelState
+from amr_interfaces.msg import DriveStatus, Event, LineState, ModeState, MuxState, OrderState, PanelState
 from amr_interfaces.srv import LineTeach
 from amr_station import bridge_core, mqtt_link, vda_state
 
@@ -58,12 +58,15 @@ class StationBridge(LeanNode):
         self._site = site
         self._mode, self._panel, self._panel_t, self._line, self._mux = None, None, None, None, None
         self._generation = None
+        self._drives, self._drives_t = None, None  # newest DriveStatus, for powerSupply.batteryVoltage
         self._client = self.create_client(LineTeach, "/amr/line/order")
         self.create_subscription(OrderState, "/amr/line/order_state", self._on_order_state, LATCHED)
         self.create_subscription(LineState, "/amr/line_state", self._on_line, LATCHED)
         self.create_subscription(ModeState, "/amr/mode_state", self._on_mode, LATCHED)
         self.create_subscription(PanelState, "/amr/panel_state_ui", self._on_panel, 10)
         self.create_subscription(MuxState, "/amr/mux_state", self._on_mux, RELIABLE_1)
+        # 10 Hz, stored only; read by the 10 Hz state tick. Display only (contract v1.6 section 5).
+        self.create_subscription(DriveStatus, "/drives/status", self._on_drives, RELIABLE_1)
         try:
             user, password = mqtt_link.load_credentials(str(self.get_parameter("state_dir").value))
             self.link = mqtt_link.MqttLink(
@@ -107,6 +110,9 @@ class StationBridge(LeanNode):
 
     def _on_mux(self, m) -> None:
         self._mux = m
+
+    def _on_drives(self, m) -> None:
+        self._drives, self._drives_t = m, time.monotonic()
 
     def _on_order_state(self, m) -> None:
         if self._generation is not None and int(m.generation) != self._generation:
@@ -211,12 +217,22 @@ class StationBridge(LeanNode):
             line_code=str(line.code) if line is not None else "",
             field_fresh=bool(mux.field_fresh) if mux is not None else False,
             protective_clear=bool(mux.protective_clear) if mux is not None else False,
+            battery_v=self._battery_v(now),
         )
         body = vda_state.build_state(view, self._site)
         if (self.core.state_due(body, now) or force) and self.link.connected:
             header_id = self.link.publish_state(body)
             if header_id is not None:
                 self.core.ring.sent(header_id, now)
+
+    def _battery_v(self, now: float) -> float | None:
+        d = self._drives
+        if d is None or self._drives_t is None:
+            return None
+        return vda_state.battery_voltage(
+            getattr(d, "left_bus_v", float("nan")), getattr(d, "right_bus_v", float("nan")),
+            str(d.link_state), now - self._drives_t,
+        )
 
 
 def _stop(node) -> None:

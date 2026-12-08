@@ -71,3 +71,12 @@ def test_a_responses_message_validates(grant):
     """contract v1.6 13.3: what the station sends on `responses`, as the bridge accepts it."""
     doc = {**HEADER, "responses": [{"requestId": "O:CLUSTER:1", "grantType": grant}]}
     jsonschema.validate(doc, schema("responses"))
+
+
+def test_a_state_with_the_battery_voltage_validates():
+    """contract v1.6 section 5: powerSupply.batteryVoltage, an optional field of the standard schema."""
+    import dataclasses
+
+    body = vs.build_state(dataclasses.replace(VIEWS["QUEUED, AGV free"], battery_v=48.9), SITE)
+    assert body["powerSupply"]["batteryVoltage"] == 48.9
+    jsonschema.validate({**HEADER, **body}, schema("state"))

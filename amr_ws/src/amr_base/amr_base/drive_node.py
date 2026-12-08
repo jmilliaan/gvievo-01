@@ -942,6 +942,10 @@ class DriveNode(LeanNode):
             m.left_counts, m.right_counts = int(tl.position), int(tr.position)
             m.counts_valid = bool(m.left_valid and m.right_valid)
         m.counts_per_wheel_rev = float(scale.counts_per_wheel_rev or 0.0) if scale else 0.0
+        if hasattr(m, "left_torque_pct"):  # 2026-12-03: needs the rebuilt amr_interfaces
+            eff = canopen.drive_effort(link, now, max_age, (config.LEFT, config.RIGHT))
+            (m.left_motor_rpm, m.left_torque_pct), (m.right_motor_rpm, m.right_torque_pct) = (
+                eff[config.LEFT], eff[config.RIGHT])
         self._safe_publish(self._pub_wheels, m)
         if self._wheels_ui.due(now):
             self._safe_publish(self._pub_wheels_ui, m)

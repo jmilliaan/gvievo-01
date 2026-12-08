@@ -115,7 +115,9 @@ def test_suite_pins_the_reference_profile():
 IO_MAPPING = os.path.join(ROOT, "documentation", "electrical", "01-schematic", "io-mapping.md")
 # Known gaps between the sheet and the profiles, as exact sets (unified plan WP-Y2, 2026-11-16).
 # A test fails when one closes too, so the entry is removed deliberately.
-KNOWN_OPEN_DO = {("motion_on", 8)}      # decision 15: DO8 is switched with motion, nothing on it
+KNOWN_OPEN_DO = {("motion_on", 8),     # decision 15: DO8 is switched with motion, nothing on it
+                 ("motion_on", 2)}     # 2026-12-08: rotary lamp on DO2, sheet still says spare
+KNOWN_UNSHEETED = {("agv-01", "DO", 2)}  # 2026-12-08: "Rotary lamp", wired, not on the sheet yet
 KNOWN_PLACEHOLDER_ROWS = {"DI08"}       # the Manual Arm terminal blocks, «TB?» (HT-2)
 
 
@@ -186,6 +188,8 @@ def test_wiring():
         for kind, rows, key in (("DI", di, "di_names"), ("DO", do, "do_names")):
             for ch, desc in sorted(rows.items()):
                 name = p["dio"][key][ch] if ch < len(p["dio"][key]) else None
+                if (n, kind, ch) in KNOWN_UNSHEETED:
+                    continue
                 if _unwired(desc) == (name not in ("[SPARE]", "n/c")):
                     names.append(f"{n}: {kind}{ch:X} {name!r} vs {desc[:30]!r}")
     check("a wired channel has a name, an unused one is [SPARE] or n/c (DI09 ESTOP, DO0/DO1 horn)",
@@ -202,7 +206,7 @@ def test_wiring():
         switched |= {(k, ch) for k in ("motion_on", "alarm_on", "movement_horn") for ch in d[k]}
         # (horn.do_channel went with the horn section, lean plan D16, 2026-11-16)
     open_do = {(k, ch) for k, ch in switched if _unwired(do.get(ch, "not wired"))}
-    check("every switched DO is a wired one, apart from KNOWN_OPEN (DO8 in motion_on, decision 15)",
+    check("every switched DO is a wired one, apart from KNOWN_OPEN (DO8, DO2 lamp)",
           open_do == KNOWN_OPEN_DO, sorted(open_do))
     counts = [f"{n}: {p['dio']['num_di']}/{p['dio']['num_do']}" for n, p in profiles.items()
               if not (p["dio"]["num_di"] <= n_di and p["dio"]["num_do"] <= n_do)]

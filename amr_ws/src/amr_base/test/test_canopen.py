@@ -3,6 +3,7 @@ and the arm/disarm sequences against a scripted fake bus."""
 
 import math
 import struct
+import types
 
 import can
 import pytest
@@ -31,19 +32,24 @@ from amr_base.canopen import (
 
 def test_tpdo_steps_disable_remap_enable_and_pass_the_guard():
     steps = tpdo_configuration_steps(1, 20)
-    # Two PDOs, each: disable, count=0, 2 entries, count=2, type, inhibit, timer, enable.
-    assert len(steps) == 18
-    for pdo, (comm, mapping, cob) in enumerate(((0x1800, 0x1A00, 0x181), (0x1801, 0x1A01, 0x281))):
-        s = steps[pdo * 9 : pdo * 9 + 9]
+    # Each PDO: disable, count=0, its entries, count, type, inhibit, timer, enable.
+    # TPDO1 2 entries (9 steps), TPDO2 3 entries (10 steps: 6077h torque, 2026-12-03).
+    assert len(steps) == 19
+    at = 0
+    for comm, mapping, cob, n in ((0x1800, 0x1A00, 0x181, 2), (0x1801, 0x1A01, 0x281, 3)):
+        s = steps[at : at + 7 + n]
+        at += 7 + n
         assert s[0][:3] == (comm, 1, canopen.COB_DISABLED | cob)
         assert s[1][:3] == (mapping, 0, 0)
-        assert s[4][:3] == (mapping, 0, 2)
-        assert s[5][:3] == (comm, 2, 255)
-        assert s[6][:3] == (comm, 3, 200)  # inhibit 20 ms in 100 us units
-        assert s[7][:3] == (comm, 5, 20)
+        assert s[2 + n][:3] == (mapping, 0, n)
+        assert s[3 + n][:3] == (comm, 2, 255)
+        assert s[4 + n][:3] == (comm, 3, 200)  # inhibit 20 ms in 100 us units: torque jitter adds no frames
+        assert s[5 + n][:3] == (comm, 5, 20)
         assert s[-1][:3] == (comm, 1, cob)
-    mapped = {(v >> 16) for i, sub, v, _, _ in steps if 0x1A00 <= i <= 0x1A01 and sub}
-    assert mapped == {0x6041, 0x606C, 0x6064, 0x1001}
+    maps = [(i, sub, v >> 16, v & 0xFF) for i, sub, v, _, _ in steps if 0x1A00 <= i <= 0x1A01 and sub]
+    assert maps == [(0x1A00, 1, 0x6041, 16), (0x1A00, 2, 0x606C, 32),
+                    (0x1A01, 1, 0x6064, 32), (0x1A01, 2, 0x1001, 8), (0x1A01, 3, 0x6077, 16)]
+    assert sum(bits for *_x, bits in maps if _x[0] == 0x1A01) == 56, "TPDO2 is 7 bytes"
     for index, sub, value, _, _ in steps:
         guard.check(index, value, sub)  # would raise
     with pytest.raises(ValueError):
@@ -53,8 +59,9 @@ def test_tpdo_steps_disable_remap_enable_and_pass_the_guard():
 def test_tpdo_decoders_match_the_mapping_order():
     sw, rpm = decode_tpdo1(struct.pack("<Hi", 0x0637, -1200))
     assert (sw, rpm) == (0x0637, -1200)
-    pos, err = decode_tpdo2(struct.pack("<iB", -5, 0x81))
-    assert (pos, err) == (-5, 0x81)
+    assert decode_tpdo2(struct.pack("<iBh", -5, 0x81, -352)) == (-5, 0x81, -352)
+    # A drive still on the old 5-byte mapping keeps odometry; only the torque is unknown.
+    assert decode_tpdo2(struct.pack("<iB", -5, 0x81)) == (-5, 0x81, None)
     with pytest.raises(ValueError):
         decode_tpdo1(b"\x00\x00")
 
@@ -340,6 +347,25 @@ def test_wheel_feedback_is_valid_in_standby():
     pos = {n: canopen.WheelPosition() for n in (1, 2)}
     fb = canopen.wheel_feedback(link, now, 0.05, ((1, True), (2, False)), {1: True, 2: True}, pos)
     assert fb[1][2] and fb[2][2]
+
+
+def test_drive_effort_is_measured_rpm_and_torque_in_driver_terms_nan_when_stale():
+    link = _link(FakeBus(statusword=0x0237))
+    now = 1000.0
+    for n, rpm, tq in ((1, 1500, -352), (2, -1490, 417)):
+        link.telemetry[n].statusword, link.telemetry[n].rpm = 0x0237, rpm
+        link.telemetry[n].t_status = now
+        link._make_tpdo2(n)(types.SimpleNamespace(data=struct.pack("<iBh", 10, 0, tq)))
+        link.telemetry[n].t_position = now
+    eff = canopen.drive_effort(link, now, 0.05, (1, 2))
+    assert eff[1] == (1500.0, pytest.approx(-35.2)) and eff[2] == (-1490.0, pytest.approx(41.7))
+    # Diagnostics never hold a value: a stale frame, or a drive on the old mapping, reads NaN.
+    link.telemetry[1].t_position = now - 1.0
+    link._make_tpdo2(2)(types.SimpleNamespace(data=struct.pack("<iB", 10, 0)))
+    link.telemetry[2].t_status = now - 1.0
+    eff = canopen.drive_effort(link, now, 0.05, (1, 2))
+    assert eff[1][0] == 1500.0 and math.isnan(eff[1][1])
+    assert math.isnan(eff[2][0]) and math.isnan(eff[2][1])
 
 
 def test_preflight_refuses_a_fault_or_remote_clear():

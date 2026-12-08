@@ -174,6 +174,44 @@ def amcl_by_leg(rows):
     return out
 
 
+TORQUE_RATED_PCT = 100.0
+DRIVE_COLUMNS = ("t", "job", "S", "left", "rpm_l", "tq_l", "right", "rpm_r", "tq_r")
+
+
+def drives_summary(ticks):
+    """Per side over the RUNNING ticks that carry the measured values (rpm_l.., tq_l.., 2026-12-03):
+    {"left"|"right": {"n", "tq_peak", "tq_p95", "over_s", "rpm_peak", "rpm_err"}} or {} when the
+    log predates them. Torque in % of rated, |value|; rpm_err = mean |setpoint - measured| r/min,
+    both in driver terms. over_s = time above rated torque (ticks are 20 ms while RUNNING)."""
+    out = {}
+    run = [r for r in ticks if r.get("job") == "RUNNING"]
+    for side, cmd, rpm, tq in (("left", "left", "rpm_l", "tq_l"), ("right", "right", "rpm_r", "tq_r")):
+        tqs = sorted(abs(r[tq]) for r in run if r.get(tq) is not None)
+        errs = [abs(r[cmd] - r[rpm]) for r in run if r.get(rpm) is not None and r.get(cmd) is not None]
+        rpms = [abs(r[rpm]) for r in run if r.get(rpm) is not None]
+        if not tqs and not rpms:
+            continue
+        out[side] = {
+            "n": len(tqs),
+            "tq_peak": tqs[-1] if tqs else None,
+            "tq_p95": tqs[min(len(tqs) - 1, int(0.95 * len(tqs)))] if tqs else None,
+            "over_s": sum(v > TORQUE_RATED_PCT for v in tqs) * 0.02,
+            "rpm_peak": max(rpms) if rpms else None,
+            "rpm_err": sum(errs) / len(errs) if errs else None,
+        }
+    return out
+
+
+def drives_csv(rows, fh):
+    """Every tick's setpoint, measured r/min and torque % per side, for a spreadsheet."""
+    import csv
+    w = csv.DictWriter(fh, DRIVE_COLUMNS, extrasaction="ignore")
+    w.writeheader()
+    for r in rows:
+        if r.get("k") == "tick":
+            w.writerow(r)
+
+
 def report(rows):
     """The run on a page: result, stops, forks, where AMCL disagreed, what went wrong."""
     head = next((r for r in rows if r.get("k") == "head"), {})
@@ -211,6 +249,14 @@ def report(rows):
             whys[why] = whys.get(why, 0) + 1
         lines += ["", f"inside speed zones ({len(zoned) * 0.02:.0f} s running):"]
         lines += [f"  {n * 0.02:6.1f} s  {why[:90]}" for why, n in sorted(whys.items(), key=lambda x: -x[1])]
+    drives = drives_summary(ticks)
+    if drives:
+        lines += ["", "drives while RUNNING (torque % of rated, r/min motor side, driver terms):",
+                  f"  {'side':6}{'tq peak':>9}{'tq p95':>8}{'>rated s':>10}{'rpm peak':>10}{'|cmd-act|':>11}"]
+        for side, d in drives.items():
+            lines.append(f"  {side:6}{_fmt(d['tq_peak'], '.1f'):>9}{_fmt(d['tq_p95'], '.1f'):>8}"
+                         f"{d['over_s']:>10.1f}{_fmt(d['rpm_peak'], '.0f'):>10}"
+                         f"{_fmt(d['rpm_err'], '.0f'):>11}")
     bad = [r for r in events if r.get("level") in ("warn", "error")]
     lines += ["", f"warnings and faults ({len(bad)}):"]
     lines += [f"  {r.get('text', '')[:150]}" for r in bad[:40]]

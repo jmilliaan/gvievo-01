@@ -26,6 +26,7 @@ SUBSCRIBED = {
     "/amr/mode_state",
     "/amr/panel_state_ui",
     "/amr/mux_state",
+    "/drives/status",  # powerSupply.batteryVoltage, display only (contract v1.6 section 5, 2026-12-03)
 }
 
 
