@@ -3,7 +3,8 @@ CSV when something worth explaining happens - a run ending, a hold, a kink pivot
 an order through its fork. The whole run is in amr_line.trip_log; this is the quick look.
 
 The events log says WHAT happened ("track lost"); this says why: the MLS reading, track
-level and #LCP, the follower's state and error, and the wheel commands, tick by tick. Pure
+level and #LCP, the follower's state and error, the wheel commands (left_rpm/right_rpm) and what
+the drives measured (*_rpm_act, 606Ch; *_tq_pct, 6077h; blank when stale), tick by tick. Pure
 apart from the file write; a disk problem is reported to the caller, never raised into the
 control loop.
 """
@@ -17,7 +18,8 @@ import time
 from agv_core import fsutil
 
 FIELDS = ("t", "job", "engine", "nlcp", "tracks_mm", "level", "has_track", "e_used_mm",
-          "v_base_rpm", "left_rpm", "right_rpm", "kink", "uturn", "travel_m", "S_m", "sigma_m", "intent",
+          "v_base_rpm", "left_rpm", "right_rpm", "left_rpm_act", "right_rpm_act", "left_tq_pct",
+          "right_tq_pct", "kink", "uturn", "travel_m", "S_m", "sigma_m", "intent",
           "note")
 
 

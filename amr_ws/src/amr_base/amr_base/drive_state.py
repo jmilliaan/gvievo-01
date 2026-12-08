@@ -24,6 +24,13 @@ def torque_off(operational: bool, left_state: str, right_state: str) -> bool:
     return not operational and OPERATION_ENABLED not in (left_state, right_state)
 
 
+def safety_off(left_state: str, right_state: str) -> bool:
+    """Either drive in Switch on disabled: STO held by the safety chain (FX3), the state a drive takes
+    when the chain removes its torque. drive_node's own standby is Ready to switch on / Switched on,
+    so a deliberate release never reads as this (2026-12-03, the AGV-2 STO stops)."""
+    return SWITCH_ON_DISABLED in (left_state, right_state)
+
+
 def has_fault(*states: str) -> bool:
     """Any drive in Fault or Fault reaction active, however the state is spelt."""
     return any("fault" in s.lower() for s in states)

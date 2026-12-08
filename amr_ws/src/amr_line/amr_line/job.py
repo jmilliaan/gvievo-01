@@ -50,7 +50,11 @@ for a physical Start once its cause is gone, then the pre-move warning.
   rate        samples are fresh but too slow, or the MLS fell back to SDO.
               sensor_timeout_s cannot see this - see track.TrackReader
   drive_fault drive_node's link went FAULT (or let go of the drives under a running
-              vehicle): held at once; power-cycle the drives, Recover, then Start
+              vehicle): held at once; power-cycle the drives, Recover, then Start. A let-go
+              with a drive in Switch on disabled and no fault code is the safety chain's STO,
+              not a drive fault: it is held on the safety cause instead (estop / chain / field,
+              _safety_cause), also when the statusword lands within DRIVE_STO_RACE_S after the
+              hold, so the Reset that STO needs keeps the trip (2026-12-03, AGV-2 I1/I2 stops)
   sensor      no MLS sample for SENSOR_TIMEOUT_S while running: a comms fault,
               never the end of the tape. On a marker run the resume names the
               wheel travel driven blind (blind_m)
@@ -140,6 +144,9 @@ _PARK_CAUSES = ("field", "rfid")
 # into a `field` hold, which restores HIGH; otherwise its resume departs NORMAL (E5, 2026-11-16).
 _PARKS_HIGH = _PARK_CAUSES + ("estop", "chain")
 FIELD_RACE_S = 0.5
+# A drive_fault hold taken from a link STANDBY becomes the safety cause when a drive shows Switch on
+# disabled within this (the statusword can land one DriveStatus after the link flip, 2026-12-03).
+DRIVE_STO_RACE_S = 0.5
 # Holds an emergency relabels `estop` (E5): the ones on the safety chain's terms, the field's above
 # all (it would resume by itself). The others keep their story and wait for Start anyway.
 _EMERGENCY_RELABELS = ("field", "chain", "panel")
@@ -226,6 +233,10 @@ class Inputs:
     # A link FAULT holds at once whatever the cached statuswords say (WP-A4).
     drive_link: str = ""
     drives_operational: bool | None = None
+    # A fresh DriveStatus with a drive in Switch on disabled and no fault_code: the safety chain
+    # took the torque (drive_state.safety_off). With the link in standby that is a safety stop,
+    # not a drive fault (2026-12-03). Defaulted: callers that predate it read False.
+    drives_sto: bool = False
 
     # mission engine (2026-10-02). Defaults keep plain line following, and every
     # caller that predates the engine, unchanged.
@@ -338,6 +349,7 @@ class FollowJob:
         self.state = IDLE
         self.hold_cause = ""
         self._hold_since = None     # first tick of the current hold
+        self._drive_fault_standby = False  # this drive_fault hold came from a link STANDBY
         self._hold_note = ""
         self._estop_was_field = False  # this "estop" hold saw the field within FIELD_RACE_S
         self.reason = ""
@@ -803,7 +815,7 @@ class FollowJob:
             if self.tape.fault:
                 self._premove = None
                 return self._tape_fault()
-            self.tape.steer(i.sensor, tags, self.f.followed_mm)
+            self.tape.steer(i.sensor, tags, self.f.followed_mm, held=True)  # junctions frozen
             if self.hold_cause == "station" or self.hold_cause in _PARKS_HIGH:
                 self.tape.parked(self.step_m)
         pre = self._prerequisite(i, torque=False) or (
@@ -951,6 +963,11 @@ class FollowJob:
         elif cause in ("estop", "chain"):
             self.tape.drop_high("resumed after an E-stop / safety-chain stop")
 
+    @staticmethod
+    def _sto_standby(i: Inputs):
+        """drive_node let go (link standby, not FAULT) because the safety chain holds a drive in STO."""
+        return i.drive_link == "standby" and bool(i.drives_sto)
+
     def _safety_cause(self, i: Inputs):
         """Which safety story a torque loss belongs to. The E-stop when the panel says so (E5);
         the field when it is proven violated; with the panel saying NORMAL, the safety circuit
@@ -1017,6 +1034,7 @@ class FollowJob:
         self._hold_since = None
         self._hold_note = ""  # kept in the waiting reason of a hold for a person
         self._estop_was_field = False
+        self._drive_fault_standby = False  # set by the caller for a drive_fault from STANDBY
         # A station stop parked HIGH (TapeRun._begin_stop); a protective-field or
         # RFID-link hold parks it (operator, 2026-10-09: back to HIGH after it, and no RFID
         # event changes the speed), and so does an "estop" hold until the resume knows
@@ -1150,8 +1168,14 @@ class FollowJob:
             why = f"drive link {i.drive_link}"
             if self.state == ARMED:
                 return self._premove_cancel(why)
+            if self.state == RUNNING and self._sto_standby(i):
+                # The safety chain took the torque and drive_node let go (2026-12-03): the
+                # safety story, as the torque check below would tell it, so its Reset keeps the run.
+                self._hold(self._safety_cause(i), "drive torque removed (safety circuit STO)")
+                return 0.0, 0.0
             if self.state == RUNNING or (self.state == HOLD and self.hold_cause in _DRIVE_FAULT_OVERRIDES):
                 self._hold("drive_fault", why)
+                self._drive_fault_standby = i.drive_link == "standby"
                 return 0.0, 0.0
 
         if self.state == ARMED:
@@ -1184,7 +1208,8 @@ class FollowJob:
             self.tape.link_lost = self.tape.marker_lost = None
             if self.tape.fault:
                 return self._tape_fault()
-            self.tape.steer(i.sensor, tags, self.f.followed_mm)
+            # A hold never moves the junction state (2026-12-03): frozen until the run drives again.
+            self.tape.steer(i.sensor, tags, self.f.followed_mm, held=True)
             if self.hold_cause == "station" or self.hold_cause in _PARKS_HIGH:
                 self.tape.parked(self.step_m)
             return self._hold_tick(i, pre)
@@ -1206,6 +1231,12 @@ class FollowJob:
             # Only the stale-panel guess races (E5): the protective field, reported late, HIGH comes
             # back. With the panel an `estop` hold is the E-stop, whatever the field does.
             self._estop_was_field = True
+        if (self.hold_cause == "drive_fault" and self._drive_fault_standby
+                and i.now - self._hold_since <= DRIVE_STO_RACE_S and self._sto_standby(i)):
+            # The let-go was reported a DriveStatus before the STO statusword: the safety chain
+            # after all, not a drive fault (2026-12-03). A link FAULT never comes here.
+            self._hold(self._safety_cause(i), "drive torque removed (safety circuit STO)")
+            return 0.0, 0.0
         if self.hold_cause == "chain" and late_field:
             # The panel said NORMAL and the field shows up late: it was the field after all.
             self._hold("field", "drive torque removed (protective field, reported late)")

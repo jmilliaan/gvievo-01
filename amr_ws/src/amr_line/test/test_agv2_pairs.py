@@ -46,7 +46,7 @@ def test_check_5_refuses_a_reversed_or_mixed_agv2_pair(key):
 
 def test_an_stu_pair_turns_at_the_farther_machines_point():
     t = tripmod.Trip(SITE, "STU", ["STU7", "STU10"])
-    assert t.uturn() == {"id": "UT-STU10", "mode": "midline", "direction": "ccw"}
+    assert t.uturn() == {"id": "UT-STU10", "mode": "midline", "direction": "cw"}  # 2fd4587: STU7-10 clockwise
 
 
 def _graph():

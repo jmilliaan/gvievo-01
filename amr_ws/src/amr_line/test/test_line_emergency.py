@@ -307,3 +307,81 @@ def test_drive_status_bus_voltage_maps_to_supply_v():
     assert lj.bus_volts(48.25) == 48.25
     for v in (float("nan"), 0.0, -1.0, None, float("inf"), "x"):
         assert lj.bus_volts(v) is None, v
+
+
+# ---- 2026-12-03: an STO let-go is the safety stop, not a drive fault (AGV-2 I1/I2 stops) -------------
+# The FX3 takes the torque and drive_node lets go on the same tick: link STANDBY, a drive in Switch on
+# disabled, no fault code. Held as a drive_fault, the Reset that the safety chain needs aborted the trip
+# three times on 2026-12-03. Held on the safety cause, the Reset keeps it (owner O-3).
+STO = dict(drive_link="standby", drives_sto=True, torque_off=True, drives_operational=False)
+
+
+def test_an_sto_let_go_while_running_is_the_safety_stop_not_a_drive_fault():
+    job = run(make())
+    assert job.tick(inputs(now=102.0, **STO)) == (0.0, 0.0)
+    assert job.state == lj.HOLD and job.hold_cause == "estop", job.hold_cause  # no DI09: the E-stop guess
+    assert "STO" in job.reason and not job.wants_power()
+
+
+def test_an_sto_let_go_with_the_panel_normal_is_the_chain():
+    job = run(make())
+    job.tick(inputs(now=102.0, emergency=0, **STO))
+    assert job.hold_cause == "chain"
+
+
+def test_an_sto_let_go_with_the_field_violated_is_the_field():
+    job = run(make())
+    job.tick(inputs(now=102.0, field_clear=False, **STO))
+    assert job.hold_cause == "field"
+
+
+def test_a_let_go_without_sto_is_still_a_drive_fault():
+    """drive_node's own standby (Ready to switch on) under a running vehicle: WP-A4 unchanged."""
+    job = run(make())
+    job.tick(inputs(now=102.0, drive_link="standby", torque_off=True, drives_operational=False))
+    assert job.hold_cause == "drive_fault"
+
+
+def test_a_link_fault_is_a_drive_fault_whatever_the_statusword():
+    job = run(make())
+    job.tick(inputs(now=102.0, **dict(STO, drive_link="fault")))
+    assert job.hold_cause == "drive_fault"
+    for k in range(1, 10):  # the link recovered later into STO standby: still not the safety story
+        job.tick(inputs(now=102.0 + 0.02 * k, **STO))
+    assert job.hold_cause == "drive_fault"
+
+
+def test_the_sto_statusword_one_report_late_relabels_the_drive_fault():
+    job = run(make())
+    job.tick(inputs(now=102.0, drive_link="standby", torque_off=True, drives_operational=False))
+    assert job.hold_cause == "drive_fault"
+    job.tick(inputs(now=102.02, **STO))  # first hold tick starts the window
+    job.tick(inputs(now=102.1, **STO))
+    assert job.hold_cause == "estop"
+
+
+def test_an_sto_statusword_after_the_window_leaves_the_drive_fault():
+    job = run(make())
+    job.tick(inputs(now=102.0, drive_link="standby", torque_off=True, drives_operational=False))
+    job.tick(inputs(now=102.02, drive_link="standby", torque_off=True, drives_operational=False))
+    job.tick(inputs(now=102.02 + lj.DRIVE_STO_RACE_S + 0.1, **STO))
+    assert job.hold_cause == "drive_fault"
+
+
+def test_reset_after_an_sto_stop_keeps_the_trip_and_start_continues_it():
+    """The 2026-12-03 sequence: STO under a running trip, Reset (the FX3 needs it), Start: it goes on."""
+    w = one_call()
+    w.job.trip_call("M1", w.t)
+    w.start()
+    w.drive(1.0)
+    w.tick(**STO)
+    assert w.job.state == lj.HOLD and w.job.hold_cause == "estop"
+    w.drive(0.5, **STO)
+    w.tick(reset_edge=True, **STO)
+    assert w.job.state == lj.HOLD and w.job.hold_cause == "estop" and w.job.trip is not None
+    assert "ABORTED" not in w.job.trip_note
+    # drive_node sends Shutdown after the Reset: Ready to switch on, still standby
+    w.drive(0.3, drive_link="standby", torque_off=True, drives_operational=False)
+    w.press_start()
+    assert w.until(lambda: w.job.state == lj.RUNNING, 3.0), w.job.reason
+    assert w.job.trip is not None

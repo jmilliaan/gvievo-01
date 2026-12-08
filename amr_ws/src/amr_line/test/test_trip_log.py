@@ -119,7 +119,11 @@ def node_over(world, log):
     n = types.SimpleNamespace(
         job=world.job, triplog=log, tapeloc=rt, reader=types.SimpleNamespace(sensor=world.tape),
         _generation=1,
-        _wheels=types.SimpleNamespace(left_vel_rad_s=0.5, right_vel_rad_s=0.5), _tl_route=None,
+        # Measured effort as drive_node publishes it; the left torque frame is stale (NaN).
+        _wheels=types.SimpleNamespace(left_vel_rad_s=0.5, right_vel_rad_s=0.5, left_motor_rpm=1499.6,
+                                      right_motor_rpm=-1500.4, left_torque_pct=float("nan"),
+                                      right_torque_pct=-42.37),
+        _wheels_t=0.0, wheels_fresh=float("inf"), _tl_route=None,
         _tl_forks=tl.ForkCursor(),
         _tl_tick=0, _tl_ready=None, _tl_failed=False, get_logger=lambda: types.SimpleNamespace(
             error=lambda m: pytest.fail(m), warn=lambda m: pytest.fail(m)))
@@ -128,6 +132,7 @@ def node_over(world, log):
     n._trip_log_begin = lambda: N._trip_log_begin(n)
     n._trip_log_safe = lambda fn, *a: N._trip_log_safe(n, fn, *a)
     n._trip_log_row = lambda *a: N._trip_log_row(n, *a)
+    n._effort = lambda now: N._effort(n, now)
     real = world.job.tick
 
     def tick(i):
@@ -165,6 +170,14 @@ def test_the_node_logs_a_whole_trip_every_fork_and_the_end(tmp_path):
     assert {r["auto"] for r in ticks} == {True} and {r["link"] for r in ticks} and "field_clear" in ticks[0]
     assert all(r["field_clear"] is not None for r in ticks)
     assert "J-C" in tl.report(rows) and "armed" not in tl.fork_detail(rows, "J-C").split("\n")[0]
+    # Every tick carries the measured rpm and torque in driver terms; NaN went in as null.
+    assert all((r["rpm_l"], r["rpm_r"], r["tq_l"], r["tq_r"]) == (1500, -1500, None, -42.4) for r in ticks)
+    text = tl.report(rows)
+    assert "drives while RUNNING" in text
+    summary = tl.drives_summary(rows)
+    assert summary["left"]["tq_peak"] is None and summary["left"]["tq_n"] == 0
+    assert summary["right"]["tq_peak"] == 42.4 and summary["right"]["over_rated_s"] == 0.0
+    assert summary["right"]["ticks"] == n.running
 
 
 def test_a_bug_in_the_logging_is_reported_once_and_the_tick_goes_on():
@@ -193,3 +206,76 @@ def test_a_new_log_does_not_take_the_previous_runs_forks():
     assert c.new(new) == ["c"], "a short new list is not hidden by the old one's length"
     new.fork_log.append("d")
     assert c.new(new) == ["d"] and c.new(new) == []
+
+
+def _tick(t, job, left, right, **effort):
+    return dict(k="tick", t=t, job=job, left=left, right=right, S=1.0, **effort)
+
+
+def test_drives_summary_math_running_only():
+    rows = [{"k": "head", "label": "x"}]
+    # 20 RUNNING ticks: torque 10..200 % left (|x|), right always unknown; 5 HOLD ticks at 900 %.
+    for i in range(20):
+        rows.append(_tick(i * 0.02, "RUNNING", 1000.0, -1000.0, rpm_l=990 - i, rpm_r=None,
+                          tq_l=-(i + 1) * 10.0, tq_r=None))
+    for i in range(5):
+        rows.append(_tick(1 + i, "HOLD", 0.0, 0.0, rpm_l=0, rpm_r=0, tq_l=900.0, tq_r=900.0))
+    s = tl.drives_summary(rows)
+    left, right = s["left"], s["right"]
+    assert left["ticks"] == 20 and left["tq_n"] == 20
+    assert left["tq_peak"] == 200.0                       # HOLD's 900 % is not counted
+    assert left["tq_p95"] == 190.0                        # 19th of 20 sorted
+    assert left["over_rated_s"] == pytest.approx(10 * tl.TICK_S)   # 110..200 %
+    assert left["rpm_peak"] == 990
+    assert left["rpm_err_mean"] == pytest.approx(sum(10 + i for i in range(20)) / 20)
+    assert right["tq_peak"] is None and right["rpm_err_mean"] is None and right["tq_n"] == 0
+    text = tl.report(rows)
+    assert "drives while RUNNING" in text and "20/20" in text and "0/20" in text
+
+
+def test_an_older_log_has_no_drives_section():
+    rows = [{"k": "head"}, _tick(0.0, "RUNNING", 100.0, 100.0)]
+    assert tl.drives_summary(rows) == {}
+    assert "drives while RUNNING" not in tl.report(rows)
+
+
+def test_finite_turns_nan_and_junk_into_none():
+    assert tl.finite(float("nan")) is None and tl.finite(float("inf")) is None
+    assert tl.finite(None) is None and tl.finite("x") is None and tl.finite(3) == 3.0
+    assert tl.fmt_or_blank(float("nan"), ".1f") == "" and tl.fmt_or_blank(-4.26, ".1f") == "-4.3"
+
+
+def test_drives_csv_header_and_rows():
+    rows = [{"k": "head"}, _tick(1.5, "RUNNING", 1200.0, -1180.5, rpm_l=1190, rpm_r=None, tq_l=55.5,
+                                 tq_r=None), {"k": "amcl", "t": 1.6}]
+    lines = tl.drives_csv(rows).splitlines()
+    assert lines[0] == ",".join(tl.DRIVES_FIELDS)
+    assert lines[1:] == ["1.5,RUNNING,1.0,1200.0,-1180.5,1190,,55.5,"]
+
+
+def test_the_report_tool_writes_the_drives_csv(tmp_path):
+    log = tl.TripLog(str(tmp_path))
+    log.begin("x", now=1000.0)
+    log.add("tick", **{k: v for k, v in _tick(0.0, "RUNNING", 10.0, 10.0, rpm_l=9, rpm_r=9, tq_l=1.0,
+                                                  tq_r=2.0).items() if k != "k"})
+    log.end("DONE")
+    log.close()
+    out_csv = tmp_path / "run.csv"
+    tool = str(ROOT / "tools" / "trip_report.py")
+    out = subprocess.run([sys.executable, tool, "--state-dir", str(tmp_path), "--drives", str(out_csv)],
+                         capture_output=True, text=True, check=True).stdout
+    assert "drives while RUNNING" in out and f"drives: {out_csv}" in out
+    assert out_csv.read_text().splitlines()[1] == "0.0,RUNNING,1.0,10.0,10.0,9,9,1.0,2.0"
+
+
+def test_effort_reads_a_fresh_message_only_and_never_raises():
+    from amr_line.line_follow_node import LineFollowNode as N
+    w = types.SimpleNamespace(left_motor_rpm=10.0, right_motor_rpm=float("nan"), left_torque_pct=-3.5,
+                              right_torque_pct=float("inf"))
+    n = types.SimpleNamespace(_wheels=w, _wheels_t=100.0, wheels_fresh=0.3)
+    assert N._effort(n, 100.1) == (10.0, None, -3.5, None)
+    assert N._effort(n, 101.0) == (None, None, None, None)            # stale
+    n._wheels = types.SimpleNamespace(left_vel_rad_s=0.0)              # before amr_interfaces rebuild
+    assert N._effort(n, 100.1) == (None, None, None, None)
+    n._wheels = None
+    assert N._effort(n, 100.1) == (None, None, None, None)

@@ -6,7 +6,7 @@
     link_beat(now, ready)               send the job "zone link up" now? (13.6: entering needs a live link)
     on_order_state(fields)              the latest OrderState
     view(...)                           what vda_state.build_state needs
-    state_due(body, now)                publish this body?
+    state_due(body, now)                publish this body? (batteryVoltage alone is not a change)
 
 Motion authority: only what `depart` asks for, which the job may refuse. Nothing is stored for later: a
 refused order is gone, and the station resends with a fresh seenStateHeaderId.
@@ -236,11 +236,22 @@ class BridgeCore:
         )
 
     def state_due(self, body: dict, now: float) -> bool:
-        """Within 200 ms of a change (the 10 Hz timer), and at least once per second."""
-        if body == self._last_body and self._last_t is not None and now - self._last_t < PUBLISH_PERIOD_S:
+        """Within 200 ms of a change (the 10 Hz timer), and at least once per second. A change in
+        powerSupply.batteryVoltage alone (its value, or the key coming and going) is not a change: it
+        rides on the 1 s publish, so 0.1 V jitter does not flood the link (contract v1.6 section 5)."""
+        key = _change_key(body)
+        if key == self._last_body and self._last_t is not None and now - self._last_t < PUBLISH_PERIOD_S:
             return False
-        self._last_body, self._last_t = body, now
+        self._last_body, self._last_t = key, now
         return True
+
+
+def _change_key(body: dict) -> dict:
+    """The state body as the change rule compares it: without powerSupply.batteryVoltage."""
+    power = body.get("powerSupply")
+    if not isinstance(power, dict) or "batteryVoltage" not in power:
+        return body
+    return {**body, "powerSupply": {k: v for k, v in power.items() if k != "batteryVoltage"}}
 
 
 def _cancel_target(action: dict) -> str | None:

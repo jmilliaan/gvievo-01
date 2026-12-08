@@ -8,6 +8,7 @@ body changed or 1 s has passed. Display fields say what the AGV believes. None o
 from __future__ import annotations
 
 import dataclasses
+import math
 
 from amr_station.vda_order import canonical_order, is_swap, valid_key, waits
 
@@ -24,6 +25,10 @@ PAIR_KEYS = ("att_status", "mw_status", "mw2_status", "me2_status", "me_status")
 # A BTU lap's waits (contract v1.3): ATT, then the swaps, closer first. OrderState has no swap fields: the
 # job reuses mw_status and mw2_status for them (2026-11-13, no amr_interfaces change), me/me2 stay "".
 SWAP_KEYS = ("att_status", "mw_status", "mw2_status")
+# powerSupply.batteryVoltage (contract v1.6 section 5, 2026-12-03): display only, the station decides
+# nothing from it. The lower drive main supply (40A4h) from drive_node's monitor poll, via DriveStatus.
+BATTERY_MAX_AGE_S = 10.0  # DriveStatus older than this: drive_node or its bus is gone, the key is left out
+LINK_DISARMED = "disarmed"  # canopen.DISARMED: the monitor does not poll, its last values are stale
 
 
 def _action_rows(site, o: dict) -> list:
@@ -59,6 +64,22 @@ class StateView:
     emergency: int | None = None  # PanelState.emergency of a fresh, valid panel image; None = unknown
     zone_requests: tuple | None = None  # contract v1.6 13.2; None: not zone-capable, the key is left out
     zone_error: tuple = ("", "")  # (errorType, requestId): ZONE_REQUEST_REJECTED / ZONE_RELEASE_LOST
+    battery_v: float | None = None  # battery_voltage(); None: no fresh reading, the key is left out
+
+
+def battery_voltage(left_v, right_v, link_state: str, age_s: float | None) -> float | None:
+    """The lower of the two drives' bus voltages in V, to 0.1 V, or None when either has no fresh reading:
+    no DriveStatus (age_s None) or one older than BATTERY_MAX_AGE_S, a disarmed link (the monitor stopped
+    polling), or a drive whose last read did not answer (NaN). Never 0, never a held value."""
+    if age_s is None or age_s > BATTERY_MAX_AGE_S or link_state == LINK_DISARMED:
+        return None
+    try:
+        volts = (float(left_v), float(right_v))
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(x) and x > 0.0 for x in volts):
+        return None
+    return round(min(volts), 1)
 
 
 def operating_mode(v: StateView) -> str:
@@ -212,7 +233,8 @@ def build_state(v: StateView, site) -> dict:
             "driving": bool(o.get("driving")),
             "actionStates": actions,
             "instantActionStates": [dict(s) for s in v.instant_states],
-            # Fixed placeholders: no battery reading, no charge detection. The station ignores them.
+            # stateOfCharge and charging are fixed placeholders (no charge estimate, no charge detection);
+            # batteryVoltage is added below when there is a fresh reading.
             "powerSupply": {"stateOfCharge": 0, "charging": False},
             "operatingMode": operating_mode(v),
             "errors": _errors(v, site),
@@ -227,6 +249,8 @@ def build_state(v: StateView, site) -> dict:
             },
         }
     )
+    if v.battery_v is not None:
+        body["powerSupply"]["batteryVoltage"] = v.battery_v
     if v.zone_requests is not None:
         body["zoneRequests"] = [dict(r) for r in v.zone_requests]  # contract v1.6 13.2, VDA5050 3.0
     return body

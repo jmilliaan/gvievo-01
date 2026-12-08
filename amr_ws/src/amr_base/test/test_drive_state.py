@@ -39,3 +39,10 @@ def test_the_names_match_the_decoder_and_the_link():
     canopen = pytest.importorskip("amr_base.canopen")
     assert canopen.STANDBY == ds.LINK_STANDBY
     assert canopen.FAULT == ds.LINK_FAULT
+
+
+def test_safety_off_is_switch_on_disabled_on_either_drive():
+    assert ds.safety_off("Switch on disabled", "Operation enabled")
+    assert ds.safety_off("Ready to switch on", "Switch on disabled")
+    assert not ds.safety_off("Ready to switch on", "Switched on")  # drive_node's own standby
+    assert not ds.safety_off("Fault", "stale")

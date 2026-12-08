@@ -203,8 +203,8 @@ def test_config_profile():
     refuses("an empty can.channel is refused",
             lambda d: d["can"].update(channel=""), "can.channel")
 
-    # dio.motion_on (2026-10-02): DO00 and DO08 on while the motors turn.
-    check("DO00 and DO08 follow the motors", config.DIO_MOTION_ON == [0, 8], str(config.DIO_MOTION_ON))
+    # dio.motion_on (2026-10-02, DO03 rotary lamp 2026-12-08): DO00, DO03 and DO08 on while the motors turn.
+    check("DO00, DO03 and DO08 follow the motors", config.DIO_MOTION_ON == [0, 3, 8], str(config.DIO_MOTION_ON))
     check("DO01 is the alarm horn", config.DIO_ALARM_ON == [1], str(config.DIO_ALARM_ON))
     check("DO00 is the movement horn", config.DIO_MOVEMENT_HORN == [0], str(config.DIO_MOVEMENT_HORN))
     # Drive power (2026-10-08): under MANUAL the drives are powered only while DI08 is HIGH.

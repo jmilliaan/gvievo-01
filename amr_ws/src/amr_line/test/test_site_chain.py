@@ -264,3 +264,94 @@ def test_a_last_close_reading_after_j_s_has_opened_does_not_stand_the_order_agai
     texts = [t for _S, _s, t in run.decisions]
     assert "order right taken at J-S" in texts, texts
     assert not any(t.startswith("J-S: one track again") for t in texts), texts
+
+
+# -- a stop on a split decides nothing (2026-12-03, AGV-2 BTU5) ---------------------------------------
+# A protective-field stop held the AGV on J-N's split, J-N's other tape at the sensor's edge. Stood still,
+# that track flickered out once: J-N was taken, J-S's RIGHT armed, and J-N's other tape - still under the
+# sensor - was read as J-S's fork on the wrong side: FAULT, trip aborted. A hold freezes the junction state.
+HOLD_AT = 0.34                           # late in J-N's split: [-108, 3], the other tape near the edge
+
+
+def flicker(nlcp, tracks):
+    """The reading stood still at the sensor's edge: a fork's far track drops out (one track, the one
+    nearest the centre), one tape drops out altogether."""
+    if len(tracks) >= 2:
+        return 2, [min(tracks, key=abs)]
+    return 0, []
+
+
+def drive_with_hold(held, hold_at=HOLD_AT, hold_ticks=150):
+    """drive(), but at hold_at the run is held for hold_ticks: no wheel travel, scan(driving=False), and
+    steer(held=held) fed the reading there, flickering (flicker()) every third tick.
+    Returns (run, seen, [the decisions made during the hold], the reading held on)."""
+    m = site()
+    r = route(m)
+    run = site_run.SiteRun(m, tripmod.Trip(m, "B", ["B1"]), r, tl.Params())
+    run.depart(0.0, None)
+    jn = next(e for e in r.events if e.get("then"))
+    S, followed, seen, k, during, at = jn["S_fork"] - 1.5, 0.0, [], 0, None, None
+    while S < jn["S_fork"] + 2.2 and run.fault is None:
+        o = S - jn["S_fork"]
+        while k + 1 < len(READINGS) and READINGS[k + 1][0] <= o:
+            k += 1
+        _o, nlcp, tracks = READINGS[k] if READINGS[0][0] <= o <= READINGS[-1][0] + STEP_M else (o, 2, [0])
+        loc = {"route": r.ident, "started": True, "S": S, "sigma": 0.03, "lost": ""}
+        if during is None and o >= hold_at:
+            before, at = len(run.decisions), (nlcp, tracks)
+            for i in range(hold_ticks):
+                run.locate(loc, 0.0)
+                run.advance(0.0)
+                run.scan(0.0, None, False, None)
+                if run.fault is not None:
+                    break
+                n, t = flicker(nlcp, tracks) if i % 3 == 2 else (nlcp, tracks)
+                run.steer(sensor(t, n), [], followed, held=held)
+            during = [t for _S, _s, t in run.decisions[before:]]
+            if run.fault is not None:
+                break
+        run.locate(loc, 0.0)
+        run.advance(STEP_M)
+        run.scan(0.0, None, True, None)
+        if run.fault is not None:
+            break
+        choice, _high = run.steer(sensor(tracks, nlcp), [], followed)
+        pick = branch.select_track(sensor(tracks, nlcp)["tracks"], choice, vehicle.BRANCH_POSITIVE_IS_LEFT,
+                                   followed)
+        if pick is not None:
+            followed = pick["pos_mm"]
+        if len(tracks) >= 2:
+            seen.append((o, tracks, followed, run.branch.ladder.intent()))
+        S += STEP_M
+    return run, seen, during, at
+
+
+def test_unfrozen_a_flicker_on_a_split_while_held_takes_j_n_and_faults_j_s():
+    """The 2026-12-03 failure, reproduced with the junction state NOT frozen: what a hold must never do."""
+    run, _seen, during, at = drive_with_hold(held=False)
+    assert at == (3, [-108, 3]), at
+    assert "order left taken at J-N" in during, during
+    assert run.fault is not None and run.fault.startswith("wrong fork at J-S"), run.fault
+
+
+def test_a_hold_on_a_split_decides_nothing_and_the_run_goes_on_through_j_n_and_j_s():
+    run, seen, during, _at = drive_with_hold(held=True)
+    assert during == [], f"a hold took a junction decision: {during}"
+    assert run.fault is None, run.fault
+    for o, tracks, followed, _intent in seen:
+        assert followed == lane(o, tracks), f"at {o:+.3f} m {tracks}: followed {followed}"
+    texts = [t for _S, _s, t in run.decisions]
+    assert "order left taken at J-N" in texts and "order right taken at J-S" in texts, texts
+    assert [r["verdict"] for r in run.fork_log] == ["ordered", "ordered"], run.fork_log
+
+
+@pytest.mark.parametrize("hold_at", [-0.5, 0.0, 0.02, 0.2, 0.34, 0.36, 0.45, 0.52, 0.6, 0.7, 1.0])
+def test_a_hold_anywhere_through_the_chain_changes_nothing(hold_at):
+    """Before J-N, inside its split, on the one tape between, inside J-S, after it: no decision while
+    held, and the run takes the same decisions, the same lane and the same verdicts as with no hold."""
+    plain, plain_seen = drive()
+    run, seen, during, _at = drive_with_hold(held=True, hold_at=hold_at)
+    assert during == [] and run.fault is None, (during, run.fault)
+    assert [t for _S, _s, t in run.decisions] == [t for _S, _s, t in plain.decisions]
+    assert [r["verdict"] for r in run.fork_log] == [r["verdict"] for r in plain.fork_log]
+    assert [(o, f) for o, _t, f, _i in seen] == [(o, f) for o, _t, f, _i in plain_seen]

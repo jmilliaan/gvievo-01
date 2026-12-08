@@ -13,3 +13,9 @@ int32 left_counts
 int32 right_counts
 bool counts_valid
 float64 counts_per_wheel_rev   # 608Fh x gear / 6091h at arm time; 0 = unknown
+# Measured drive effort in DRIVER terms (2026-12-03, logs only, nothing decides on these):
+# 606Ch motor r/min and 6077h torque in % of rated (0.1 % resolution). NaN = stale or unknown.
+float32 left_motor_rpm
+float32 right_motor_rpm
+float32 left_torque_pct
+float32 right_torque_pct

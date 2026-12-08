@@ -182,7 +182,9 @@ Each output closes to the common C of its pair.
 |---|---|
 | DO0 | **Audio horn 01, sound 1 (movement)** (closes 1N24 onto the horn's sound 1 input) |
 | DO1 | **Audio horn 01, sound 2 (alarm)** (closes 1N24 onto the horn's sound 2 input) |
-| DO2–DO7 | **Spare, nothing connected.** Only the commons are wired (below). |
+| DO2 | **Spare, nothing connected.** Only the common is wired (below). |
+| DO3 | **Rotary lamp (movement)** (NPN, low side: DO3 switches the lamp's negative side; switched with motion like DO0). Added 2026-12-08 by the owner; not yet drawn on sheet 09 |
+| DO4–DO7 | **Spare, nothing connected.** Only the commons are wired (below). |
 | DO8–DOF | Not wired. The software also switches DO8 with motion; nothing is connected to it. |
 
 | Output common | Goes to |

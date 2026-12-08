@@ -201,6 +201,9 @@ class FakeBase(LeanNode):
         w.right_counts = kinematics.to_int32(round(sr * self.model.pos_r / (2 * math.pi) * cpr))
         w.counts_valid = True
         w.counts_per_wheel_rev = cpr
+        if hasattr(w, "left_torque_pct"):  # no drives here: the logs read "unknown", not 0
+            w.left_motor_rpm = w.right_motor_rpm = math.nan
+            w.left_torque_pct = w.right_torque_pct = math.nan
         if self._wheels_invalid:
             w.left_valid = w.right_valid = False
         w = self._hk_wheels.out(time.monotonic() - self._t0, w)

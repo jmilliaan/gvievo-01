@@ -221,6 +221,7 @@ class LineFollowNode(LeanNode):
         self._lease_t = None
         self._drives_t = None
         self._torque_off_msg = False
+        self._drives_sto = False  # DriveStatus: a drive in STO with no fault code (drive_state.safety_off)
         self._drive_link, self._drives_operational = "", False
         self._supply_v = ()  # (left, right) bus voltage, None = not read (WP-P7)
         self._field_clear: bool | None = None  # last /output_paths verdict
@@ -793,6 +794,16 @@ class LineFollowNode(LeanNode):
         mux_ok = self._mux_t is not None and now - self._mux_t <= self.mux_fresh
         return yaw, curve, v, (self._mux_scale if mux_ok else 1.0)
 
+    def _effort(self, now: float):
+        """(rpm_l, rpm_r, tq_l, tq_r) measured by the drives, from a FRESH /wheel_states: motor
+        r/min (606Ch) and torque % of rated (6077h), DRIVER terms like the setpoints. None for
+        anything stale, unknown (NaN) or not in the message yet. Logs only."""
+        w = self._wheels
+        if w is None or self._wheels_t is None or now - self._wheels_t > self.wheels_fresh:
+            return None, None, None, None
+        return tuple(trip_log.finite(getattr(w, f, None)) for f in
+                     ("left_motor_rpm", "right_motor_rpm", "left_torque_pct", "right_torque_pct"))
+
     def _wheel_inputs(self, now: float):
         """(counts, counts_per_rev, still) from a FRESH /wheel_states, else nothing."""
         w = self._wheels
@@ -812,6 +823,9 @@ class LineFollowNode(LeanNode):
     def _on_drives(self, m: DriveStatus) -> None:
         self._torque_off_msg = drive_state.torque_off(m.operational, m.left_state, m.right_state)
         self._drive_link, self._drives_operational = str(m.link_state), bool(m.operational)
+        # 2026-12-03: a drive in STO (Switch on disabled) with no fault code: the safety chain, not a fault
+        self._drives_sto = drive_state.safety_off(m.left_state, m.right_state) and not str(
+            getattr(m, "fault_code", ""))
         # WP-P7: the bus voltage (DriveStatus.left/right_bus_v, appended 2026-11-16). NaN = not read;
         # 0 = a publisher that does not set it (an older drive_node, the sim): no reading either.
         self._supply_v = tuple(lj.bus_volts(getattr(m, k, None)) for k in ("left_bus_v", "right_bus_v"))
@@ -881,6 +895,7 @@ class LineFollowNode(LeanNode):
             # A stale report says nothing about the link: "" and None are "unknown".
             drive_link=self._drive_link if self._drives_fresh(now) else "",
             drives_operational=self._drives_operational if self._drives_fresh(now) else None,
+            drives_sto=bool(self._drives_sto) if self._drives_fresh(now) else False,
             rfid=self._rfid(now),
             markers=self._markers(now),
             counts=counts,
@@ -1039,12 +1054,15 @@ class LineFollowNode(LeanNode):
         d = self.job.diag or {}
         u = self.job.tape.uturn_snapshot() or {}
         state = self.job.state
+        rl, rr, ql, qr = self._effort(now)
         self.flight.add(
             t=f"{now:.3f}", job=lj.STATE_NAMES[state], engine=d.get("state", ""),
             nlcp=sensor.get("nlcp"), level=sensor.get("track_level"),
             tracks_mm=" ".join(str(t.get("pos_mm")) for t in sensor.get("tracks") or ()),
             has_track=d.get("has_track"), e_used_mm=d.get("e_used"),
             v_base_rpm=f"{d.get('v_base', 0.0):.0f}", left_rpm=f"{left:.0f}", right_rpm=f"{right:.0f}",
+            left_rpm_act=trip_log.fmt_or_blank(rl, ".0f"), right_rpm_act=trip_log.fmt_or_blank(rr, ".0f"),
+            left_tq_pct=trip_log.fmt_or_blank(ql, ".1f"), right_tq_pct=trip_log.fmt_or_blank(qr, ".1f"),
             kink=(self.job.kink or {}).get("direction", "") or (
                 f"roll-{self.job.corner.direction}" if self.job.corner.active else ""),
             uturn=(u.get("phase") or "") if u.get("active") else "",
@@ -1132,6 +1150,7 @@ class LineFollowNode(LeanNode):
         u = t.uturn_snapshot() or {}
         loc = self.tapeloc.loc.snapshot() if self.tapeloc is not None and self.tapeloc.loc is not None else {}
         w = self._wheels
+        rl, rr, ql, qr = self._effort(now)
         log.add("tick", t=round(now, 3), job=lj.STATE_NAMES[state], reason=job.reason, hold=job.hold_cause,
                 engine=d.get("state", ""), nlcp=sensor.get("nlcp"),
                 tracks=[x.get("pos_mm") for x in sensor.get("tracks") or ()],
@@ -1140,6 +1159,8 @@ class LineFollowNode(LeanNode):
                 v_base=d.get("v_base"), left=round(left, 1), right=round(right, 1),
                 wl=None if w is None else round(w.left_vel_rad_s, 3),
                 wr=None if w is None else round(w.right_vel_rad_s, 3),
+                rpm_l=None if rl is None else round(rl), rpm_r=None if rr is None else round(rr),
+                tq_l=None if ql is None else round(ql, 1), tq_r=None if qr is None else round(qr, 1),
                 kink=(job.kink or {}).get("direction", ""),
                 uturn=(u.get("phase") or "") if u.get("active") else "",
                 travel=round(job.followed_m, 3), S=loc.get("S"), sigma=loc.get("sigma"), leg=loc.get("leg"),

@@ -46,7 +46,11 @@ other hold or a curve-guard trip takes HIGH away. Every distance it counts is WH
 travel handed in by the job (advance()).
 
 Branch tags are honoured held or driving: a branch exit passed during a hold must
-still clear its latch.
+still clear its latch. The MLS fork readings are NOT (2026-12-03): while held (steer(held=True))
+the junction state - the branch ladder's ForkPassed contact, the track choice, and in a site run
+the chain and the fork watches - is frozen, and the run resumes it as it stood. A stop is never a
+junction event: stood still on a split, one flickering track consumed J-N and handed J-N's other
+tape to J-S as a wrong fork (AGV-2, BTU5, a protective-field stop at S 27.93 m).
 
 No mission (or "empty") is plain line following: nothing here ever asks for
 anything, and the follower runs at AUTO_RPM with the default branch order.
@@ -703,13 +707,21 @@ class TapeRun:
         self.events.append((INFO, msg))
         return True, msg
 
-    def steer(self, sensor, tags, followed_mm):
-        """Scan each new tag, then the no-tag fork scan. Returns (choice, high)."""
+    def steer(self, sensor, tags, followed_mm, held=False):
+        """Scan each new tag, then the no-tag fork scan. Returns (choice, high).
+
+        held: the vehicle is held (HOLD, or the warning before a resume). Tags are still delivered;
+        the MLS does not touch the junction state - no ForkPassed from #LCP, no track choice - so a
+        stop on a split decides nothing there (2026-12-03)."""
         nlcp = (sensor or {}).get("nlcp")
         if nlcp in MULTI_NLCP:
             self._multi_at = self._odo_m
         if (sensor or {}).get("has_track") and sensor.get("track_level") is not None:
             self._level = sensor["track_level"]
+        if held:
+            for tag in tags:
+                self._branch_scan(None, tag)
+            return self.branch.ladder.intent(), self.high
         for tag in tags:
             self._branch_scan(nlcp, tag)
         self._branch_scan(nlcp, None)

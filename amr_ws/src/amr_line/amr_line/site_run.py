@@ -318,10 +318,13 @@ class SiteRun(TapeRun):
                 self._events(follower)
         return []
 
-    def steer(self, sensor, tags, followed_mm):
+    def steer(self, sensor, tags, followed_mm, held=False):
         s = sensor or {}
         self._multi_now = s.get("nlcp") in branch.MULTI_NLCP
-        out = super().steer(sensor, tags, followed_mm)
+        out = super().steer(sensor, tags, followed_mm, held=held)
+        if held:
+            # Frozen while held (2026-12-03): no chain order taken or armed, no fork judged.
+            return out
         e = self._armed
         if e is not None and ("then" in e or "after" in e) and self.fault is None:
             self._chain_tick(e, s.get("nlcp"), s.get("tracks"))

@@ -16,7 +16,12 @@ PDO layout (spec §3.2: statusword + velocity + position do not fit one frame):
 
     RPDO1  0x200+n  6040h controlword u16 | 60FFh target velocity i32   (PC -> drive, 50 Hz)
     TPDO1  0x180+n  6041h statusword  u16 | 606Ch velocity actual i32   (drive -> PC, event timer)
-    TPDO2  0x280+n  6064h position    i32 | 1001h error register u8     (drive -> PC, event timer)
+    TPDO2  0x280+n  6064h position    i32 | 1001h error register u8 | 6077h torque actual i16
+                                                                        (drive -> PC, event timer)
+
+6077h (2026-12-03) is a read-only diagnostic in 0.1 % of rated torque, for the trip
+log. It rides TPDO2 (7 of 8 bytes) rather than a TPDO3 of its own: same frame count,
++16 bits per drive per period on a 125 kbit/s bus. Nothing gates or decides on it.
 
 TPDOs are transmission type 255 with an event timer, so the drive pushes them
 at a fixed period whether or not the value changed, and an inhibit time equal
@@ -81,13 +86,20 @@ MAP_STATUSWORD = (0x6041 << 16) | 0x0010
 MAP_VELOCITY_ACTUAL = (0x606C << 16) | 0x0020
 MAP_POSITION_ACTUAL = (0x6064 << 16) | 0x0020
 MAP_ERROR_REGISTER = (0x1001 << 16) | 0x0008
+MAP_TORQUE_ACTUAL = (0x6077 << 16) | 0x0010
+
+TPDO1_ENTRIES = (MAP_STATUSWORD, MAP_VELOCITY_ACTUAL)
+# Recovery if a drive refuses 6077h (the link then does not arm): drop MAP_TORQUE_ACTUAL here.
+# decode_tpdo2 still reads the 5-byte frame, and the logs show torque as null.
+TPDO2_ENTRIES = (MAP_POSITION_ACTUAL, MAP_ERROR_REGISTER, MAP_TORQUE_ACTUAL)
 
 _TPDO1 = struct.Struct("<Hi")  # statusword, velocity r/min
 _TPDO2 = struct.Struct("<iB")  # position counts, error register
+_TORQUE = struct.Struct("<h")  # 6077h after them, 0.1 % of rated
 
 
 def tpdo_configuration_steps(node: int, period_ms: int) -> list[tuple[int, int, int, int, str]]:
-    """The SDO writes that put statusword+velocity on TPDO1 and position+error on TPDO2.
+    """The SDO writes that put statusword+velocity on TPDO1 and position+error+torque on TPDO2.
 
     Same disable → remap → enable ordering rpdo.configuration_steps uses (BLV-R
     manual §4.7.1). Returned as data so it can be checked against the deny-list
@@ -97,8 +109,8 @@ def tpdo_configuration_steps(node: int, period_ms: int) -> list[tuple[int, int, 
         raise ValueError(f"TPDO event timer {period_ms} ms out of range 1..65535")
     steps = []
     for comm, mapping, cob_base, entries, label in (
-        (TPDO1_COMM, TPDO1_MAP, TPDO1_COB_BASE, (MAP_STATUSWORD, MAP_VELOCITY_ACTUAL), "TPDO1"),
-        (TPDO2_COMM, TPDO2_MAP, TPDO2_COB_BASE, (MAP_POSITION_ACTUAL, MAP_ERROR_REGISTER), "TPDO2"),
+        (TPDO1_COMM, TPDO1_MAP, TPDO1_COB_BASE, TPDO1_ENTRIES, "TPDO1"),
+        (TPDO2_COMM, TPDO2_MAP, TPDO2_COB_BASE, TPDO2_ENTRIES, "TPDO2"),
     ):
         cob = cob_base + node
         steps.append((comm, 1, COB_DISABLED | cob, 4, f"disable {label} before remapping"))
@@ -124,11 +136,16 @@ def decode_tpdo1(data: bytes) -> tuple[int, int]:
     return _TPDO1.unpack_from(bytes(data), 0)
 
 
-def decode_tpdo2(data: bytes) -> tuple[int, int]:
-    """TPDO2 payload -> (position actual counts, error register)."""
+def decode_tpdo2(data: bytes) -> tuple[int, int, int | None]:
+    """TPDO2 payload -> (position actual counts, error register, torque 0.1 % or None).
+
+    A 5-byte frame (the mapping before 6077h) gives torque None: odometry never waits on it."""
+    data = bytes(data)
     if len(data) < _TPDO2.size:
         raise ValueError(f"TPDO2 payload is {_TPDO2.size} bytes, got {len(data)}")
-    return _TPDO2.unpack_from(bytes(data), 0)
+    pos, err = _TPDO2.unpack_from(data, 0)
+    torque = _TORQUE.unpack_from(data, _TPDO2.size)[0] if len(data) >= _TPDO2.size + _TORQUE.size else None
+    return pos, err, torque
 
 
 def heartbeat_consumer_value(producer_node: int, timeout_ms: int) -> int:
@@ -431,6 +448,7 @@ class DriveTelemetry:
     rpm: int | None = None
     position: int | None = None
     error_register: int | None = None
+    torque: int | None = None  # 6077h, 0.1 % of rated; None on a frame without it
     t_status: float | None = None  # monotonic receive time of the last TPDO1
     t_position: float | None = None  # ... TPDO2
     t_alive: float | None = None  # any frame or SDO reply from this node
@@ -580,9 +598,9 @@ class DriveLink:
 
     def _make_tpdo2(self, nid):
         def on(m):
-            pos, err = decode_tpdo2(m.data)
+            pos, err, torque = decode_tpdo2(m.data)
             t = self.telemetry[nid]
-            t.position, t.error_register = pos, err
+            t.position, t.error_register, t.torque = pos, err, torque
             t.t_position = t.t_alive = time.monotonic()
 
         return on
@@ -1333,6 +1351,21 @@ def wheel_feedback(
             chk.update(now, p.step if p.joined else None, p.step_dt, vel, link.state == ARMED)
             valid = valid and not chk.implausible
         out[n] = (pos, vel, valid)
+    return out
+
+
+def drive_effort(link: DriveLink, now: float, max_age: float, nodes) -> dict:
+    """{node: (motor r/min, torque % of rated)} measured, in DRIVER terms, for the logs.
+
+    rpm is 606Ch (TPDO1's age), torque 6077h / 10 (TPDO2's age). Either is NaN when its
+    frame is older than max_age or never carried it: a diagnostic never holds a value."""
+    out = {}
+    for n in nodes:
+        t = link.telemetry.get(n)
+        status_ok, position_ok = link.feedback_fresh(n, now, max_age) if t is not None else (False, False)
+        rpm = float(t.rpm) if status_ok and t.rpm is not None else math.nan
+        tq = t.torque / 10.0 if position_ok and t.torque is not None else math.nan
+        out[n] = (rpm, tq)
     return out
 
 

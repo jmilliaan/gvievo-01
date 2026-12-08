@@ -11,11 +11,16 @@ the file's open and close always go in. It flushes every FLUSH_S, so a killed no
 file up to that moment.
 
 Rows carry "k": head, route, tick, amcl, ready, event, fork, end. tools/trip_report.py reads them.
+Since 2026-12-03 a tick also carries what the drives measured, in DRIVER terms like the setpoints
+left/right: rpm_l/rpm_r (606Ch motor r/min) and tq_l/tq_r (6077h, % of rated); null when stale.
 """
 from __future__ import annotations
 
+import csv
 import gzip
+import io
 import json
+import math
 import os
 import queue
 import threading
@@ -25,7 +30,22 @@ from agv_core import fsutil
 
 FLUSH_S = 2.0
 DROPPABLE = ("tick", "amcl", "ready")
+TICK_S = 0.02                       # a RUNNING tick (50 Hz, every one logged); report() counts on it
 _STOP = object()
+
+
+def finite(v):
+    """float(v), or None for None, NaN, inf or anything not a number: json.dumps would write NaN."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def fmt_or_blank(v, spec):
+    v = finite(v)
+    return "" if v is None else format(v, spec)
 
 
 class ForkCursor:
@@ -211,6 +231,7 @@ def report(rows):
             whys[why] = whys.get(why, 0) + 1
         lines += ["", f"inside speed zones ({len(zoned) * 0.02:.0f} s running):"]
         lines += [f"  {n * 0.02:6.1f} s  {why[:90]}" for why, n in sorted(whys.items(), key=lambda x: -x[1])]
+    lines += drives_lines(drives_summary(rows))
     bad = [r for r in events if r.get("level") in ("warn", "error")]
     lines += ["", f"warnings and faults ({len(bad)}):"]
     lines += [f"  {r.get('text', '')[:150]}" for r in bad[:40]]
@@ -232,3 +253,68 @@ def fork_detail(rows, fork_id, before_s=2.0, after_s=3.0):
                        f"{_fmt(r.get('left'), '.0f'):>7}{_fmt(r.get('right'), '.0f'):>7}"
                        f"{_fmt(r.get('S')):>9}")
     return "\n".join(out)
+
+
+# -- drive effort (2026-12-03) ------------------------------------------------------------
+_SIDES = (("left", "left", "rpm_l", "tq_l"), ("right", "right", "rpm_r", "tq_r"))
+
+
+def _p95(xs):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, max(0, math.ceil(0.95 * len(xs)) - 1))]
+
+
+def drives_summary(rows):
+    """Per side over the RUNNING ticks: {"ticks", "tq_peak", "tq_p95", "over_rated_s" (|torque| >
+    100 %), "rpm_peak", "rpm_err_mean" (mean |setpoint - measured| r/min), "tq_n", "rpm_n"}, values
+    over |x|, None where nothing was measured. {} for a log from before the fields existed."""
+    run = [r for r in rows if r.get("k") == "tick" and r.get("job") == "RUNNING"]
+    if not any("tq_l" in r or "rpm_l" in r for r in run):
+        return {}
+    out = {}
+    for side, sp, rk, tk in _SIDES:
+        tq = [abs(r[tk]) for r in run if finite(r.get(tk)) is not None]
+        rpm = [abs(r[rk]) for r in run if finite(r.get(rk)) is not None]
+        err = [abs(r[sp] - r[rk]) for r in run
+               if finite(r.get(rk)) is not None and finite(r.get(sp)) is not None]
+        out[side] = {
+            "ticks": len(run), "tq_n": len(tq), "rpm_n": len(rpm),
+            "tq_peak": max(tq) if tq else None, "tq_p95": _p95(tq) if tq else None,
+            "over_rated_s": sum(x > 100.0 for x in tq) * TICK_S,
+            "rpm_peak": max(rpm) if rpm else None,
+            "rpm_err_mean": sum(err) / len(err) if err else None,
+        }
+    return out
+
+
+def drives_lines(summary):
+    if not summary:
+        return []
+    lines = ["", "drives while RUNNING (driver terms; torque % of rated):",
+             f"{'':7}{'torque peak':>12}{'p95':>7}{'>100% s':>9}{'rpm peak':>10}{'|set-meas| rpm':>16}"
+             f"{'measured':>10}"]
+    for side, b in summary.items():
+        known = f"{b['tq_n']}/{b['ticks']}"
+        lines.append(f"{side:7}{_fmt(b['tq_peak'], '.1f'):>12}{_fmt(b['tq_p95'], '.1f'):>7}"
+                     f"{b['over_rated_s']:>9.1f}{_fmt(b['rpm_peak'], '.0f'):>10}"
+                     f"{_fmt(b['rpm_err_mean'], '.0f'):>16}{known:>10}")
+    return lines
+
+
+DRIVES_FIELDS = ("t", "job", "S", "left_set", "right_set", "left_rpm", "right_rpm", "left_tq_pct",
+                 "right_tq_pct")
+
+
+def drives_csv(rows):
+    """Every tick as CSV for a spreadsheet: setpoint and measured rpm, torque. Blank = unknown."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(DRIVES_FIELDS)
+    for r in rows:
+        if r.get("k") != "tick":
+            continue
+        w.writerow([r.get("t"), r.get("job"), "" if r.get("S") is None else r.get("S"),
+                    *(fmt_or_blank(r.get(k), ".1f") for k in ("left", "right")),
+                    *(fmt_or_blank(r.get(k), ".0f") for k in ("rpm_l", "rpm_r")),
+                    *(fmt_or_blank(r.get(k), ".1f") for k in ("tq_l", "tq_r"))])
+    return buf.getvalue()

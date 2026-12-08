@@ -165,8 +165,37 @@ def test_loads_has_three_forms():
     assert "loads" not in vs.build_state(view(fields(trolley=UNKNOWN)), SITE)
 
 
-def test_power_supply_is_the_fixed_placeholder():
+def test_power_supply_without_a_reading_is_the_fixed_placeholder():
     assert vs.build_state(view(fields()), SITE)["powerSupply"] == {"stateOfCharge": 0, "charging": False}
+
+
+def test_power_supply_carries_the_battery_voltage_and_nothing_else_changes():
+    """contract v1.6 section 5: batteryVoltage added; stateOfCharge and charging stay fixed."""
+    plain = vs.build_state(view(fields()), SITE)
+    body = vs.build_state(view(fields(), battery_v=48.9), SITE)
+    assert body["powerSupply"] == {"stateOfCharge": 0, "charging": False, "batteryVoltage": 48.9}
+    assert {k: v for k, v in body.items() if k != "powerSupply"} == {
+        k: v for k, v in plain.items() if k != "powerSupply"
+    }
+
+
+@pytest.mark.parametrize(
+    "left, right, link, age, want",
+    [
+        (49.1, 48.9, "standby", 0.1, 48.9),  # the lower drive
+        (48.94, 49.6, "armed", 9.9, 48.9),  # rounded to 0.1 V
+        (49.06, 52.0, "fault", 10.0, 49.1),  # a faulted link still polls
+        (49.1, 48.9, "standby", 10.1, None),  # DriveStatus too old: drive_node or its bus gone
+        (49.1, 48.9, "standby", None, None),  # no DriveStatus yet
+        (49.1, 48.9, "disarmed", 0.1, None),  # the monitor does not poll: held values
+        (49.1, float("nan"), "armed", 0.1, None),  # a drive did not answer
+        (float("nan"), float("nan"), "standby", 0.1, None),  # monitor off, or nothing read yet
+        (0.0, 48.9, "standby", 0.1, None),  # never 0
+        (None, 48.9, "standby", 0.1, None),
+    ],
+)
+def test_battery_voltage_is_left_out_without_a_fresh_reading(left, right, link, age, want):
+    assert vs.battery_voltage(left, right, link, age) == want
 
 
 def test_a_missing_order_state_is_startup():

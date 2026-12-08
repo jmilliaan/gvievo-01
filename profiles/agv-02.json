@@ -84,7 +84,7 @@
     "expect_power_dbm": 30
   },
   "dio": {
-    "motion_on": [1, 8],
+    "motion_on": [1, 3, 8],
     "alarm_on": [0],
     "movement_horn": [1],
     "enabled": true,
@@ -124,7 +124,7 @@
       "Horn snd1 (alarm)",
       "Horn snd2 (move)",
       "[SPARE]",
-      "[SPARE]",
+      "Rotary lamp (move)",
       "[SPARE]",
       "[SPARE]",
       "[SPARE]",

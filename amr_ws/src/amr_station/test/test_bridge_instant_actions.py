@@ -142,3 +142,21 @@ def test_state_is_due_on_a_change_and_each_second():
     c = core()
     assert c.state_due({"a": 1}, 0.0) and not c.state_due({"a": 1}, 0.5)
     assert c.state_due({"a": 2}, 0.6) and c.state_due({"a": 2}, 1.7)
+
+
+def _power(**extra):
+    return {"a": 1, "powerSupply": {"stateOfCharge": 0, "charging": False, **extra}}
+
+
+def test_battery_voltage_alone_is_not_a_change():
+    """contract v1.6 section 5: batteryVoltage rides on the 1 s publish; jitter must not flood the link."""
+    c = core()
+    assert c.state_due(_power(batteryVoltage=49.1), 0.0)
+    assert not c.state_due(_power(batteryVoltage=49.0), 0.2)  # the value moved
+    assert not c.state_due(_power(), 0.4)  # the key went away
+    assert not c.state_due(_power(batteryVoltage=48.9), 0.6)  # and came back
+    assert c.state_due(_power(batteryVoltage=48.9), 1.0)  # the 1 s publish carries the newest value
+    body = _power(batteryVoltage=48.8)
+    body["a"] = 2
+    assert c.state_due(body, 1.1)  # any other change still goes out at once
+    assert body["powerSupply"]["batteryVoltage"] == 48.8  # the published body is not stripped

@@ -865,7 +865,7 @@ def _read_do_list(raw, count, where):
     """dio.motion_on / dio.alarm_on -> sorted DO channel numbers, distinct, in 0..num_do-1.
 
     Operator, 2026-10-02:
-      motion_on  DO00 (movement horn) and DO08: on while the motors turn, any mode.
+      motion_on  DO00 (movement horn), DO03 (rotary lamp) and DO08: on while the motors turn, any mode.
       alarm_on   DO01 (alarm horn): on while an AUTO run is active and the protective
                  field is violated or warning field 1 or 2 is occupied.
       movement_horn  the motion_on channels that ARE the movement horn (DO00): off while

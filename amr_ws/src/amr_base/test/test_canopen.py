@@ -31,32 +31,83 @@ from amr_base.canopen import (
 
 def test_tpdo_steps_disable_remap_enable_and_pass_the_guard():
     steps = tpdo_configuration_steps(1, 20)
-    # Two PDOs, each: disable, count=0, 2 entries, count=2, type, inhibit, timer, enable.
-    assert len(steps) == 18
-    for pdo, (comm, mapping, cob) in enumerate(((0x1800, 0x1A00, 0x181), (0x1801, 0x1A01, 0x281))):
-        s = steps[pdo * 9 : pdo * 9 + 9]
+    # Each PDO: disable, count=0, N entries, count=N, type, inhibit, timer, enable.
+    # TPDO1 maps 2 objects (9 steps), TPDO2 3 since 6077h (10 steps).
+    assert len(steps) == 19
+    for (lo, hi), (comm, mapping, cob, n) in zip(
+        ((0, 9), (9, 19)), ((0x1800, 0x1A00, 0x181, 2), (0x1801, 0x1A01, 0x281, 3)), strict=True
+    ):
+        s = steps[lo:hi]
         assert s[0][:3] == (comm, 1, canopen.COB_DISABLED | cob)
         assert s[1][:3] == (mapping, 0, 0)
-        assert s[4][:3] == (mapping, 0, 2)
-        assert s[5][:3] == (comm, 2, 255)
-        assert s[6][:3] == (comm, 3, 200)  # inhibit 20 ms in 100 us units
-        assert s[7][:3] == (comm, 5, 20)
+        assert s[2 + n][:3] == (mapping, 0, n)
+        assert s[3 + n][:3] == (comm, 2, 255)
+        assert s[4 + n][:3] == (comm, 3, 200)  # inhibit 20 ms in 100 us units = the event timer
+        assert s[5 + n][:3] == (comm, 5, 20)
         assert s[-1][:3] == (comm, 1, cob)
     mapped = {(v >> 16) for i, sub, v, _, _ in steps if 0x1A00 <= i <= 0x1A01 and sub}
-    assert mapped == {0x6041, 0x606C, 0x6064, 0x1001}
+    assert mapped == {0x6041, 0x606C, 0x6064, 0x1001, 0x6077}
     for index, sub, value, _, _ in steps:
         guard.check(index, value, sub)  # would raise
     with pytest.raises(ValueError):
         tpdo_configuration_steps(1, 0)
 
 
+def test_tpdo2_carries_torque_actual_16_bit_last_and_fits_one_frame():
+    steps = tpdo_configuration_steps(2, 20)
+    entries = [v for i, sub, v, size, _ in steps if i == 0x1A01 and sub]
+    assert entries == [0x60640020, 0x10010008, 0x60770010]  # 6077h:00, 16 bit, after the old two
+    bits = sum(e & 0xFF for e in entries)
+    assert bits == 56 and bits <= 64  # BLV-R: up to 4 objects / 8 bytes per PDO
+    tpdo1 = [v for i, sub, v, size, _ in steps if i == 0x1A00 and sub]
+    assert tpdo1 == [0x60410010, 0x606C0020]  # TPDO1 unchanged
+
+
 def test_tpdo_decoders_match_the_mapping_order():
     sw, rpm = decode_tpdo1(struct.pack("<Hi", 0x0637, -1200))
     assert (sw, rpm) == (0x0637, -1200)
-    pos, err = decode_tpdo2(struct.pack("<iB", -5, 0x81))
-    assert (pos, err) == (-5, 0x81)
+    assert decode_tpdo2(struct.pack("<iBh", -5, 0x81, -1234)) == (-5, 0x81, -1234)
+    # The mapping before 6077h (5 bytes): position and error as before, torque unknown.
+    assert decode_tpdo2(struct.pack("<iB", -5, 0x81)) == (-5, 0x81, None)
     with pytest.raises(ValueError):
         decode_tpdo1(b"\x00\x00")
+    with pytest.raises(ValueError):
+        decode_tpdo2(b"\x00\x00\x00\x00")
+
+
+def _effort_link(now, t_status, t_position, rpm=-1500, torque=873):
+    link = _link(FakeBus())
+    for n in (1, 2):
+        t = canopen.DriveTelemetry(rpm=rpm, torque=torque, t_status=t_status, t_position=t_position)
+        link.telemetry[n] = t
+    return link
+
+
+def test_drive_effort_in_driver_terms_and_nan_when_stale():
+    now = 100.0
+    eff = canopen.drive_effort(_effort_link(now, now - 0.01, now - 0.01), now, 0.2, (1, 2))
+    assert eff[1] == (-1500.0, pytest.approx(87.3)) and eff[2] == eff[1]
+    # TPDO1 stale: rpm unknown, torque still fresh (each follows its own frame).
+    rpm, tq = canopen.drive_effort(_effort_link(now, now - 1.0, now - 0.01), now, 0.2, (1,))[1]
+    assert math.isnan(rpm) and tq == pytest.approx(87.3)
+    # TPDO2 stale: torque unknown, never held.
+    rpm, tq = canopen.drive_effort(_effort_link(now, now - 0.01, now - 1.0), now, 0.2, (1,))[1]
+    assert rpm == -1500.0 and math.isnan(tq)
+    # A fresh 5-byte TPDO2 (old mapping): torque None -> NaN.
+    rpm, tq = canopen.drive_effort(_effort_link(now, now, now, torque=None), now, 0.2, (1,))[1]
+    assert math.isnan(tq)
+    # Never received anything.
+    rpm, tq = canopen.drive_effort(_link(FakeBus()), now, 0.2, (1,))[1]
+    assert math.isnan(rpm) and math.isnan(tq)
+
+
+def test_tpdo2_frame_sets_torque_and_a_legacy_frame_clears_it():
+    link = _link(FakeBus())
+    on = link._make_tpdo2(1)
+    on(can.Message(arbitration_id=0x281, data=struct.pack("<iBh", 42, 0, -95), is_extended_id=False))
+    assert (link.telemetry[1].position, link.telemetry[1].torque) == (42, -95)
+    on(can.Message(arbitration_id=0x281, data=struct.pack("<iB", 43, 0), is_extended_id=False))
+    assert (link.telemetry[1].position, link.telemetry[1].torque) == (43, None)
 
 
 def test_consumer_heartbeat_value_and_pc_heartbeat_frame():

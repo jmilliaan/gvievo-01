@@ -219,7 +219,7 @@ class PanelNode(LeanNode):
         if self._ui.due(time.monotonic()):
             self._pub_ui.publish(m)
 
-        # dio.motion_on (DO00, DO08): on while the motors turn, off when they do not, in any
+        # dio.motion_on (DO00, DO03 rotary lamp, DO08): on while the motors turn, off when they do not, in any
         # mode. Feedback older than WHEELS_FRESH_S counts as not turning.
         fresh = self._wheels_t is not None and time.monotonic() - self._wheels_t <= WHEELS_FRESH_S
 
