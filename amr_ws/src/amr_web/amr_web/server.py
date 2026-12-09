@@ -525,7 +525,9 @@ def create_app(
     # Station orders never come through this API (manuals/station-call-plan.md). Operator and engineer.
     # release_zone (contract v1.6 13.6, any operator): a RELEASE zone still held from before a restart, or a
     # home-bound grant, once the AGV is clear. It moves nothing.
-    TRIP_ACTIONS = ("call", "cancel", "confirm_released", "confirm_off", "release_zone", "status")
+    # targets / at / end: I am at and End trip (manuals/trip-recovery-plan.md R2, R5)
+    TRIP_ACTIONS = ("call", "cancel", "confirm_released", "confirm_off", "release_zone", "status",
+                    "targets", "at", "end")
 
     @app.post("/api/line/trip")
     def api_line_trip():
@@ -538,7 +540,9 @@ def create_app(
             return _result(False, f"action must be one of {', '.join(TRIP_ACTIONS)}", 422)
         if action in ("call", "cancel") and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", arg):
             return _result(False, "arg must be a machine name", 422)
-        return _call(adapter.line_trip, action, arg if action in ("call", "cancel") else "")
+        if action == "at" and not re.fullmatch(r"[A-Za-z0-9_ ()#-]{1,40}", arg):
+            return _result(False, "arg must be a stop, junction or U-turn of the trip", 422)
+        return _call(adapter.line_trip, action, arg if action in ("call", "cancel", "at") else "")
 
     @app.post("/api/line/at_home")
     def api_line_at_home():

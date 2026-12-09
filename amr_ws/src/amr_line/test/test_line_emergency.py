@@ -164,7 +164,8 @@ def test_reset_during_the_resume_warning_goes_back_to_the_estop_hold():
     assert w.job.state == lj.HOLD and w.job.hold_cause == "estop" and w.job.trip is not None
 
 
-def test_reset_in_any_other_hold_still_aborts_the_trip():
+def test_reset_in_any_other_hold_keeps_the_trip_too():
+    """Trip recovery D1 (2026-12-09) extends O-3: no Reset ends a trip (End trip does)."""
     w = one_call()
     w.job.trip_call("M1", w.t)
     w.start()
@@ -172,7 +173,7 @@ def test_reset_in_any_other_hold_still_aborts_the_trip():
     w.tick(drives_fresh=False)
     assert w.job.state == lj.HOLD and w.job.hold_cause == "drives"
     w.tick(reset_edge=True)
-    assert w.job.state == lj.IDLE and w.job.trip is None and "ABORTED (reset)" in w.job.trip_note
+    assert w.job.state == lj.HOLD and w.job.hold_cause == "drives" and w.job.trip is not None
 
 
 def test_a_station_hold_stays_station_through_an_estop():

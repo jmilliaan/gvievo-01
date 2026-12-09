@@ -126,7 +126,7 @@ def test_a_start_from_done_runs_a_fresh_run():
 
 def test_a_start_in_fault_is_ignored_until_reset():
     job = run(make())
-    job.tick(inputs(now=102.0, lease_allowed=1))
+    job.tick(inputs(now=102.0, authority=("sup-1", 4)))
     assert job.state == lj.FAULT
     start(job, t=103.0)
     assert job.state == lj.FAULT
@@ -228,10 +228,16 @@ def test_the_selector_leaving_auto_ends_the_run_at_once():
     assert job.state == lj.IDLE
 
 
-def test_lease_line_withdrawn_ends_the_run_at_once():
+def test_lease_line_withdrawn_stops_the_run_at_once_and_holds():
+    """Trip recovery R3/R8 (2026-12-09): a withdrawn lease (an emergency, a stalled supervisor) holds
+    `authority`, never the end of the run; the lease back and a physical Start go on."""
     job = run(make())
-    job.tick(inputs(now=102.0, lease_allowed=1))
-    assert job.state == lj.FAULT and job.hold_cause == "authority"
+    assert job.tick(inputs(now=102.0, lease_allowed=1)) == (0.0, 0.0)
+    assert job.state == lj.HOLD and job.hold_cause == "authority"
+    job.tick(inputs(now=103.0, lease_allowed=1, start_edge=True, start_edge_t=102.95))
+    assert job.state == lj.HOLD
+    job.tick(inputs(now=104.0, start_edge=True, start_edge_t=103.95))
+    assert job.state in (lj.ARMED, lj.RUNNING)
 
 
 def test_a_start_under_manual_is_refused_not_faulted():

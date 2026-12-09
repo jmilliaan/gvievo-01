@@ -35,6 +35,11 @@ MARK_POSE_MAX_AGE_S = 3.0            # a mark needs an AMCL pose this fresh (it 
 STATION_MIN_POSES = 5
 STATION_MAX_AHEAD_M = 0.2            # travel since the last AMCL pose a standstill teach accepts
 START_SIGMA_M = 0.03                 # locator sigma at HOME-N after At home
+# I am at (manuals/trip-recovery-plan.md R5): the last AMCL pose, carried to where the AGV stands, must
+# project onto the route this close to the picked point, and face the route's way there.
+RELOCATE_MAX_OFFSET_M = 1.0
+RELOCATE_MAX_HEADING_DEG = 45.0
+RELOCATE_WARN_JUMP_M = 5.0
 INFO, WARN = "info", "warn"
 
 
@@ -258,6 +263,48 @@ class TapeRuntime:
         self.events.append((INFO, f"trip locator on {route.label} at S {new.S:.2f} m (HOME {off:+.2f} m), "
                                   f"sigma {new.sigma:.3f} m"))
         return True, ""
+
+    def relocate(self, S, label, route_ident):
+        """I am at: the trip locator restarts at S on its own route (the LOST latch goes with it).
+        (ok, message, seed) - seed is the pose to put on /initialpose, or None.
+
+        AMCL READY with a pose here: it must agree (projected within RELOCATE_MAX_OFFSET_M along and
+        max_lateral_m across, facing the route's way), else the pick is refused; agreed, sigma is the
+        At home sigma and AMCL is left alone (a seed would drop it to CHECKING for the rest of the trip).
+        AMCL not READY or no pose here: the pick stands with sigma_junction_m, so HIGH stays off and a
+        mid-line U-turn holds once, and AMCL is seeded at the point (confirm the scans as usual)."""
+        loc = self.loc
+        if loc is None or not loc.started or self.travel is None:
+            return False, "I am at: the tape locator is not running", None
+        r = loc.route
+        if getattr(r, "ident", None) != route_ident:
+            return False, "I am at: the tape locator is not on this trip's route", None
+        x, y, h = r.point(S)
+        pose, pwhy = self._last_pose_here()
+        jump = S - loc.S
+        if self.ready and not pwhy:
+            w = RELOCATE_MAX_OFFSET_M + 0.5
+            hit = r.project(pose[0], pose[1], S - w, S + w, hint=S)
+            turn = abs(math.degrees(tg.heading_error(pose[2], h)))
+            if hit is None or abs(hit[0] - S) > RELOCATE_MAX_OFFSET_M or abs(hit[1]) > self.p.max_lateral_m:
+                where = ("off the route" if hit is None
+                         else f"{hit[0] - S:+.2f} m along, {hit[1]:+.2f} m across")
+                return False, f"I am at {label}: AMCL disagrees ({where} from it): check the point", None
+            if turn > RELOCATE_MAX_HEADING_DEG:
+                return False, (f"I am at {label}: AMCL has the AGV facing {turn:.0f} deg off the route's way "
+                               f"there: the other direction of the tape?"), None
+            sigma, seed = START_SIGMA_M, None
+            note = f"AMCL agrees ({hit[0] - S:+.2f} m)"
+        else:
+            sigma, seed = self.p.sigma_junction_m, (x, y, h)
+            note = f"not checked against AMCL ({pwhy or self.ready_why or 'not READY'}): sigma {sigma:g} m"
+        new = tl.TapeLocator(r, self.p, self.graph)
+        new.readiness(self.ready)
+        new.start(S, sigma, self.t or 0.0, self.travel)
+        self.loc, self._was_lost, self._was_out = new, "", ""
+        level = WARN if abs(jump) > max(RELOCATE_WARN_JUMP_M, 3.0 * loc.sigma) else INFO
+        self.events.append((level, f"I am at {label}: trip locator at S {S:.2f} m ({jump:+.2f} m), {note}"))
+        return True, f"at {label}: {note}", seed
 
     def _home_offset(self):
         """S minus HOME's S on the locator's route (HOME is its start and its end)."""

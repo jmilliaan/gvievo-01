@@ -109,9 +109,21 @@ def test_an_abort_is_row_5():
     w.order(ORDER_ID)
     assert w.until(lambda: w.job.state == lj.RUNNING, 2.0)
     w.drive(0.5)
-    w.tick(panel_auto=False)
-    w.tick(panel_auto=False)
+    # trip recovery (2026-12-09): MANUAL holds the trip; End trip (or Reset held 3 s) aborts it
+    assert w.job.end_trip("test")[0]
+    w.tick()
     assert call_state(body(w), ORDER_ID, True) == "Aborted"
+
+
+def test_manual_mid_trip_is_a_hold_not_an_abort():
+    w = settled()
+    w.order(ORDER_ID)
+    assert w.until(lambda: w.job.state == lj.RUNNING, 2.0)
+    w.drive(0.5)
+    w.tick(panel_auto=False)
+    w.tick(panel_auto=False)
+    b = body(w)
+    assert call_state(b, ORDER_ID, True) == "TO_PICKUP" and b["errors"][0]["errorType"] == "AGV_HOLD"
 
 
 def test_a_cancel_order_in_the_warning_empties_the_arrays_with_no_departure_cancelled():

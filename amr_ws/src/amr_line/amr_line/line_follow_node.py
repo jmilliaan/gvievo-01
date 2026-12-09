@@ -81,6 +81,7 @@ from amr_interfaces.msg import (
 from amr_interfaces.srv import LineTeach, SelectMission
 from amr_line import (
     autopilot,
+    end_combo,
     flight_recorder,
     home_combo,
     position_confirm,
@@ -217,6 +218,7 @@ class LineFollowNode(LeanNode):
         self._start_edge_t = None
         self._reset_edge = False
         self._home_combo = home_combo.HomeCombo()
+        self._end_press = end_combo.EndPress()
         self._lease = None
         self._lease_t = None
         self._drives_t = None
@@ -422,6 +424,15 @@ class LineFollowNode(LeanNode):
             res.ok, res.message = self.job.confirm_off()
         elif action == "release_zone":
             res.ok, res.message = self.job.release_zone()      # contract v1.6 13.6, any operator
+        elif action == "targets":
+            # I am at: the trip's points as "id@S" in route order, for Run -> Position
+            pts = self.job.relocate_targets()
+            res.ok = bool(pts)
+            res.message = " | ".join(f"{p['id']}@{p['S']:.2f}" for p in pts) if pts else "no trip"
+        elif action == "at":
+            res.ok, res.message = self._relocate(arg)
+        elif action == "end":
+            res.ok, res.message = self._end_trip("Run page: End trip")
         elif action == "status":
             st = self.job.trip_status()
             res.ok = self.job.site is not None
@@ -429,8 +440,8 @@ class LineFollowNode(LeanNode):
                 if res.ok else "no site mission is the job (tape_loc.live false, or another mission selected)"
         else:
             res.ok, res.message = False, f"unknown trip action {action!r}: call, cancel, confirm_released, " \
-                                         f"confirm_off, release_zone, status"
-        if action != "status":
+                                         f"confirm_off, release_zone, targets, at, end, status"
+        if action not in ("status", "targets"):
             self.get_logger().info(f"trip {action} {arg}: {res.message}")
             self._event("LINE_MISSION", f"trip {action} {arg}: {res.message}".replace("  ", " "),
                         Event.INFO if res.ok else Event.WARN)
@@ -719,6 +730,35 @@ class LineFollowNode(LeanNode):
         if self._home_combo.tick(now, bool(m.valid), bool(m.mode_auto), start_held, reset_held,
                                  bool(m.start_edge), bool(m.reset_edge)):
             self._at_home(f"panel: Start + Reset held {home_combo.HOLD_S:g} s")
+        # End trip from the panel (trip-recovery D2): Reset alone held 3 s under AUTO.
+        if self._end_press.tick(now, bool(m.valid), bool(m.mode_auto), start_held, reset_held,
+                                bool(m.reset_edge)):
+            self._end_trip(f"panel: Reset held {end_combo.END_HOLD_S:g} s")
+
+    def _end_trip(self, how):
+        ok, msg = self.job.end_trip(how)
+        if ok:
+            self._publish_cmd(0.0, 0.0)
+        self.get_logger().info(f"end trip ({how}): {msg}")
+        self._event("LINE_MISSION", f"end trip ({how}): {msg}", Event.WARN if ok else Event.INFO)
+        self._publish_state()
+        return ok, msg
+
+    def _relocate(self, label):
+        """I am at <label> (trip-recovery R5): the job checks the hold, the selector, the wheels and the
+        tape; the locator checks AMCL and restarts at the point; the trip carries on from there."""
+        if self.tapeloc is None:
+            return False, "tape localization unavailable"
+        ok, why, target = self.job.relocate_check(label)
+        if not ok:
+            return False, why
+        ok, msg, seed = self.tapeloc.relocate(target["S"], target["id"], self.job.tape.route.ident)
+        if not ok:
+            return False, msg
+        self.job.relocated(target, msg)
+        if seed is not None:
+            self._publish_seed(seed)
+        return True, msg
 
     def _on_lease(self, m: ControlLease) -> None:
         # Replayed or reordered leases never move authority backwards.

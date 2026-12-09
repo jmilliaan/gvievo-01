@@ -149,6 +149,7 @@ class SiteRun(TapeRun):
         self.trolley = None                         # station calling: the lidar's word; None = off
         self.phase = "out"
         self._next = 0                              # route.events cursor
+        self._skip = set()                          # event indices I am at put behind the AGV (reseat)
         self._ceiling = self.cruise
         self.high_why = ""                          # why not HIGH inside a zone, for the log
         self._high = False
@@ -279,6 +280,68 @@ class SiteRun(TapeRun):
 
     def result(self):
         return self.trip.result()
+
+    # -- I am at (manuals/trip-recovery-plan.md R5/R6, owner 2026-12-09) -----------------------
+    def relocate_targets(self):
+        """[{"id", "S", "kind"}] in route order: the trip's stops (HOME only as the end), its junctions and
+        its U-turn. A name the route meets twice (a junction out and back) gets " (out)" / " (back)"."""
+        r = self.route
+        pts = [(s["id"], s["S"], "stop") for s in r.stops[1:]]
+        pts += [(n["id"], n["S"], n["kind"]) for n in r.nodes]
+        if r.uturn is not None:
+            pts.append((r.uturn["id"], r.uturn["S"], "uturn"))
+        seen, uniq = set(), []
+        for ident, S, kind in sorted(pts, key=lambda p: p[1]):
+            key = (ident, round(S, 3))
+            if key not in seen:
+                seen.add(key)
+                uniq.append((ident, S, kind))
+        u_S = r.uturn["S"] if r.uturn is not None else None
+        count = {}
+        for ident, _S, _k in uniq:
+            count[ident] = count.get(ident, 0) + 1
+        out, k_of = [], {}
+        for ident, S, kind in uniq:
+            label = ident
+            if count[ident] > 1:
+                k_of[ident] = k_of.get(ident, 0) + 1
+                label = (f"{ident} ({'out' if S <= u_S else 'back'})" if u_S is not None
+                         else f"{ident} #{k_of[ident]}")
+            out.append({"id": label, "S": float(S), "kind": kind})
+        return out
+
+    def reseat(self, S):
+        """Carry on from S (I am at): what lies behind S is never acted on, what lies ahead is met as
+        if driven up to it. Nothing is served: a stop the AGV stands at is met again (its measured stop
+        snaps there) and its Start serves it. Half-done orders, fork watches, a stop or a U-turn in
+        progress are dropped; the phase follows S against the U-turn."""
+        r = self.route
+        u = r.uturn
+        self.phase = "back" if (u is not None and S > u["S"] + STOP_SNAP_M) else "out"
+
+        def behind(e):
+            return e["S_fork"] <= S if e["kind"] == "order" else e["S"] < S - STOP_SNAP_M
+
+        events = r.events
+        k = next((n for n, e in enumerate(events) if not behind(e)), len(events))
+        missed = [e["id"] for e in events[self._next:k] if e["kind"] == "stop"
+                  and e["id"] not in self.trip.served]
+        self._next = k
+        self._skip = {n for n in range(k, len(events)) if behind(events[n])}
+        self.stop = None
+        self.uturn = self.uturn_req = None
+        self.fault = None
+        self.hold_req = None
+        self._creeping = self._armed = self._pivot_held = None
+        self._early_fork = False
+        self._watches = []
+        self._fork_last, self._fork_codes, self._chain_odo, self._fork_sep = None, set(), None, 0.0
+        self._overruled = None
+        self._blocked, self._high = None, False
+        self.branch.order(branch.STRAIGHT)
+        self._decide(f"I am at: carried on from S {S:.2f} m ({self.phase})"
+                     + (f"; passed, not served: {', '.join(missed)}" if missed else ""),
+                     WARN if missed else INFO)
 
     # -- the tick ------------------------------------------------------------------------------
     def depart(self, now, rfid, resumed_tag=None):
@@ -437,6 +500,9 @@ class SiteRun(TapeRun):
             return
         while self._next < len(self.route.events):
             e = self.route.events[self._next]
+            if self._next in self._skip:
+                self._next += 1                     # behind the AGV since I am at: never acted on
+                continue
             if e["kind"] == "order":
                 if not self._order_due(e, S) or not self._arm(e):
                     return

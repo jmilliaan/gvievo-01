@@ -126,6 +126,25 @@ def _rows() -> tuple[Alarm, ...]:
         a("TRACK_RATE_LOW", WARN, "engineer", "Stopped: the tape sensor is too slow",
           "Call the engineer: the tape sensor is not keeping up.",
           "Line hold cause 'rate': track_hz below the PID's rate gate (SDO fallback reads ~10 Hz)."),
+        a("TRIP_HELD_RESET", INFO, "start_button", "Stopped by Reset: the trip goes on",
+          "Press Start to continue the trip. To end it instead, hold Reset for 3 s (or End trip on Run).",
+          "Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a "
+          "trip holds it and never ends it; Reset held 3 s under AUTO, or Run -> End trip, ends it."),
+        a("TRIP_HELD_MANUAL", WARN, "start_button", "Held: the selector went to MANUAL during the trip",
+          "Jog as needed, then AUTO and press Start. If Run shows 'position needed', use I am at there.",
+          "Line layer hold cause 'manual' (trip-recovery D3): the trip is kept. After the spell the position "
+          "is trusted for up to 2 m of wheel travel and 30 deg of turn; beyond that the trip needs I am at."),
+        a("TRIP_OFF_TAPE", WARN, "start_button",
+          "Stopped: the tape is not under the sensor (the trip is kept)",
+          "Put the vehicle back on the tape (MANUAL if needed), then AUTO and press Start.",
+          "Line layer hold cause 'off_tape' (trip-recovery R3): tape lost, a corner or a post-U-turn search "
+          "that did not find it. It was a FAULT that ended the trip."),
+        a("TRIP_POSITION_NEEDED", WARN, "operator", "Held: tell it where it is on the trip",
+          "Selector MANUAL, put the vehicle on the tape at a stop or junction of the trip, pick it under "
+          "Run -> Position (I am at), then AUTO and Start. Or end the trip.",
+          "Line layer hold cause 'relocate' (trip-recovery R3/R5): a wrong branch, a fork not seen, a U-turn "
+          "that could not go on, or a MANUAL spell too long to trust. I am at restarts the locator at the "
+          "point (checked against AMCL when READY) and the trip carries on from there."),
         a("AUTHORITY_LOST", WARN, "start_button", "Stopped: the vehicle lost permission to drive",
           "Put the selector back to AUTO and press Start.",
           "Line hold cause 'authority': lease/permit withdrawn or the selector left AUTO."),
@@ -690,6 +709,11 @@ HOLD_CODES = {
     "payload": "PAYLOAD_UNCONFIRMED",
     "trolley": "TROLLEY_AT_PIVOT",
     "traffic": "ZONE_WAIT",  # contract v1.6 section 13
+    # trip recovery (manuals/trip-recovery-plan.md, 2026-12-09)
+    "operator": "TRIP_HELD_RESET",
+    "manual": "TRIP_HELD_MANUAL",
+    "off_tape": "TRIP_OFF_TAPE",
+    "relocate": "TRIP_POSITION_NEEDED",
 }
 
 
