@@ -391,6 +391,26 @@ def test_max_tag_gap():
     refused("a gap on a mission without tag rows is refused", base(max_tag_gap_m=5.0), "no tag to miss")
 
 
-TESTS = [test_empty_and_listing, test_basic_missions, test_the_site_table_loads, test_refusals,
+def test_only_groups():
+    """2026-12-09: a shared site mission, each vehicle running its own groups (tape_loc.site_groups)."""
+    print("\nmission: only_groups (profile tape_loc.site_groups)")
+    site = mission.load_site("site-103")
+    every = mission.only_groups(site, [])
+    check("empty: every group, as before", every["GROUPS"] == site["GROUPS"])
+    check("ALL_GROUPS lists the file's groups", every["ALL_GROUPS"] == list(site["GROUPS"]))
+    one = mission.only_groups(site, ["MRU"])
+    check("cut to MRU: BTU machines are gone", list(one["GROUPS"]) == ["MRU"]
+          and "BTU9" not in {m for g in one["GROUPS"].values() for m in g["machines"]})
+    check("circuits, stations and the source stay whole",
+          one["CIRCUITS"] == site["CIRCUITS"] and one["STATIONS"] == site["STATIONS"]
+          and list(site["GROUPS"]) == every["ALL_GROUPS"])
+    try:
+        mission.only_groups(site, ["ROW3"])
+        check("an unknown group is refused", False, "accepted")
+    except mission.MissionError as e:
+        check("an unknown group is refused", "ROW3" in str(e), str(e)[:80])
+
+
+TESTS = [test_only_groups, test_empty_and_listing, test_basic_missions, test_the_site_table_loads, test_refusals,
          test_high_zone, test_site_mission, test_site_mission_positions, test_marker_run, test_guided,
          test_max_tag_gap]

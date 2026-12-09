@@ -181,7 +181,7 @@ MODULES = [
 #   refused when missing / a string / 0, and true loads.
 # + 5 (2026-11-25, owner): test_mls - the user offset calibration (202Bh) runs only over bare floor
 #   and is on the guard's MLS list (AGV-2's own standing field split one tape into two tracks).
-EXPECTED_CHECKS = 1000
+EXPECTED_CHECKS = 1005
 
 
 # An exception on a helper thread only prints a traceback by default - the

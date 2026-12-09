@@ -376,7 +376,7 @@ class LineFollowNode(LeanNode):
         p = self.get_parameter
         name = str(vehicle_config.TAPE_LOC_SITE_MISSION)
         try:
-            site = mission.load_site(name)
+            site = mission.load_vehicle_site(vehicle_config)
         except mission.MissionError as e:
             self.get_logger().error(f"tape localization unavailable: {e}")
             return None

@@ -684,6 +684,9 @@ _SCHEMA = {
         "lost_fault_s":       ("TAPE_LOC_LOST_FAULT_S", float),
         "amcl_params":        ("TAPE_LOC_AMCL_PARAMS", str),
         "site_mission":       ("TAPE_LOC_SITE_MISSION", str),
+        # Optional, [] when absent (_OPTIONAL_KEYS): the site mission's groups this vehicle runs.
+        # A shared mission holds the whole site; [] = every group (agv_core.mission.only_groups).
+        "site_groups":        ("TAPE_LOC_SITE_GROUPS", list),
         "shadow_circuit":     ("TAPE_LOC_SHADOW_CIRCUIT", str),
         # The LINE layer's readiness monitor: an AMCL correction (map->odom jump) beyond this
         # drops READY. 0.15 m (the NAVIGATION default) tripped on every lap on the MRU trunk
@@ -794,7 +797,8 @@ _SCHEMA = {
 _OPTIONAL_KEYS = {"station": {"no_trolley_run": False, "zone_set_id": "SITE103-TRAFFIC-1",
                              "zone_front_m": 0.6, "zone_tail_m": 4.8, "zone_lead_m": 10.0},
                  "imu": {"max_bias_deg_s": 0.3},
-                 "mls": {"reset_at_start": False}}
+                 "mls": {"reset_at_start": False},
+                 "tape_loc": {"site_groups": []}}
 _TOP_LEVEL_SCALARS = {"profile_name": ("PROFILE_NAME", str), "tracked": ("TRACKED", bool)}
 _NULLABLE_TOP_LEVEL = {"tracked"}
 
