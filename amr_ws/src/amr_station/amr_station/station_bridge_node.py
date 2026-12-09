@@ -50,7 +50,7 @@ class StationBridge(LeanNode):
         self._link_up = None
         self._down_t = None  # when the link last went down, for the "back after" of the next up
         self._home_alarm = bridge_core.HomeLinkAlarm()
-        site = mission.load_site(str(vehicle_config.TAPE_LOC_SITE_MISSION))
+        site = mission.load_vehicle_site(vehicle_config)
         self.core = bridge_core.BridgeCore(
             site, vehicle_config.STATION_MANUFACTURER, vehicle_config.STATION_SERIAL_NUMBER,
             pairs="mw2_status" in ORDER_FIELDS,

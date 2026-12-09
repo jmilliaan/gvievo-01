@@ -411,7 +411,7 @@ def create_app(
         _need(tracked_ok)
         from agv_core import mission as missions  # noqa: PLC0415
 
-        live = calling = False
+        live = calling = dev_box = False
         try:
             from agv_core import config  # noqa: PLC0415
 
@@ -419,10 +419,13 @@ def create_app(
             live = bool(getattr(config, "TAPE_LOC_LIVE", False))
             calling = bool(getattr(config, "STATION_ENABLED", False))
         except Exception:  # noqa: BLE001 - a dev box without a profile
+            dev_box = True
             names = missions.list_site_missions()
             name = names[0] if names else ""
         try:
             m = missions.load_site(name)
+            if not dev_box:
+                m = missions.only_groups(m, getattr(config, "TAPE_LOC_SITE_GROUPS", None))
         except missions.MissionError as e:
             return jsonify({"mission": name, "circuits": [], "stations": [], "points": [], "machines": {},
                             "live": live, "calling": calling, "error": str(e)})

@@ -950,6 +950,32 @@ def load_site(name, vehicle=None, directory=None):
     return _named(parse_site(_read_doc(name, directory), vehicle), name)
 
 
+def only_groups(site, groups):
+    """The site mission with GROUPS cut down to `groups` (profile tape_loc.site_groups).
+
+    A shared site mission holds every machine of the site, but each vehicle runs its own by default
+    (2026-12-09: AGV-02 ROW3 + STU, AGV-01 BTU + MRU). The groups left out are unknown to trips,
+    station calls and the Run page, exactly as if the mission did not have them. Circuits, junctions
+    and stations stay, so teaching and the graph are untouched. Empty = every group, as before.
+    ALL_GROUPS keeps the full list for display."""
+    groups = list(groups or ())
+    unknown = [g for g in groups if g not in site["GROUPS"]]
+    if unknown:
+        raise MissionError(f"site_groups {unknown} not in {site['MISSION_NAME']} "
+                           f"(it has {sorted(site['GROUPS'])})")
+    out = dict(site)
+    out["ALL_GROUPS"] = list(site["GROUPS"])
+    if groups:
+        out["GROUPS"] = {g: row for g, row in site["GROUPS"].items() if g in groups}
+    return out
+
+
+def load_vehicle_site(vehicle_config):
+    """This vehicle's site mission: tape_loc.site_mission, cut to tape_loc.site_groups."""
+    site = load_site(str(vehicle_config.TAPE_LOC_SITE_MISSION))
+    return only_groups(site, getattr(vehicle_config, "TAPE_LOC_SITE_GROUPS", None))
+
+
 def list_site_missions(directory=None):
     d = directory or MISSION_DIR
     out = []

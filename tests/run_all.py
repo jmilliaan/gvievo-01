@@ -179,7 +179,8 @@ MODULES = [
 #   without panel.estop_active_high and the retired panel.di_estop_ok key.
 # + 5 (2026-11-17, emergency-suite plan §9): test_config - panel.estop_signal_enabled false on agv-01,
 #   refused when missing / a string / 0, and true loads.
-EXPECTED_CHECKS = 995
+# + 5 (2026-12-09, owner): test_mission - only_groups, the profile's tape_loc.site_groups (shared site mission).
+EXPECTED_CHECKS = 1000
 
 
 # An exception on a helper thread only prints a traceback by default - the
