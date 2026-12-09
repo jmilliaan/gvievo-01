@@ -113,6 +113,7 @@ NOT_READY carries TROLLEY_NOT_CONFIRMED until a physical START at HOME, parked a
 confirms the trolleys are off. That press only confirms (and restarts SETTLING); it never moves.
 """
 import dataclasses
+import math
 
 from agv_core import canmon, config
 
@@ -142,10 +143,31 @@ _PARKS_HIGH = _PARK_CAUSES + ("estop", "chain")
 FIELD_RACE_S = 0.5
 # Holds an emergency relabels `estop` (E5): the ones on the safety chain's terms, the field's above
 # all (it would resume by itself). The others keep their story and wait for Start anyway.
-_EMERGENCY_RELABELS = ("field", "chain", "panel")
+_EMERGENCY_RELABELS = ("field", "chain", "panel", "authority")
 _SAFETY_CAUSES = (*hold_policy.SAFETY_CAUSES, "chain")
 _HOLD_TEXT = {"authority": "authority lost: {why}",
-              "chain": "safety stop (safety circuit, not the E-stop): {why}"}
+              "chain": "safety stop (safety circuit, not the E-stop): {why}",
+              "operator": "stopped by Reset: {why}",
+              "manual": "MANUAL during the trip: {why}",
+              "off_tape": "off the tape: {why}"}
+# TRIP RECOVERY (manuals/trip-recovery-plan.md, owner 2026-12-09, D1-D3). A trip under way survives
+# what used to end it: a Reset (hold `operator`), the selector leaving AUTO (hold `manual`, or the hold
+# it was in, with a MANUAL spell), the lease withdrawn (hold `authority`), the tape lost (hold
+# `off_tape`). Each waits for a physical Start and the warning. Reset held END_HOLD_S under AUTO, or
+# End trip on the Run page, ends it (end_trip).
+#
+# After a MANUAL spell the position is trusted only for a short jog: wheel travel (either way) within
+# MANUAL_TRUST_M and a net turn within MANUAL_TRUST_DEG. Otherwise "position needed": I am at
+# (relocate) or End trip. The yaw is integrated only while the wheels move, so a gyro bias at rest
+# adds nothing.
+MANUAL_TRUST_M = 2.0
+MANUAL_TRUST_DEG = 30.0
+# Holds that keep their own story through a MANUAL spell: their Start does something of its own
+# (a station departure, a zone gate, a pivot check) or the cause still stands (the E-stop). Any
+# other hold becomes `manual`.
+_KEEP_ON_MANUAL = ("station", "traffic", "payload", "trolley", "estop", "position")
+# Holds that need the operator to say where the AGV is (relocate) before a Start (plan R3, R5).
+NEEDS_POSITION = "position needed"
 ESTOP_ACTIVE = "E-stop active: release it and press Reset first"
 
 
@@ -370,6 +392,9 @@ class FollowJob:
         self._post_uturn_m = None   # travel since the last U-turn, while under POST_UTURN_M
         self.continue_armed = False  # guide page: the next Start continues this run (same phase)
         self._end_gone = 0          # ticks the tape has been gone with a U-turn read pending
+        self._manual = None         # a MANUAL spell during a held trip: {"travel", "yaw_deg", "unknown"}
+        self._need_pos = ""         # why this held trip needs I am at (relocate) before a Start
+        self._moved_by_hand = False  # the resume after a MANUAL spell or I am at: the PID starts afresh
         if self.trip is not None:
             self._trip_abort("reset")
         if getattr(self, "zones", None) is not None:
@@ -875,11 +900,17 @@ class FollowJob:
             self.reason = f"departed {where}"
             return 0.0, 0.0
         self._resume_speed(back_cause)
+        if self._moved_by_hand or back_cause in ("off_tape", "operator", "manual"):
+            # The PID history and any corner search describe where it was, not where it stands now.
+            self.f.reset()
+            self.kink = None
+            self._edge_gone = self._end_gone = 0
+            self._moved_by_hand = False
         self.hold_cause = ""
         self.reason = "resumed on Start"
         return 0.0, 0.0
 
-    def clear(self):
+    def clear(self, why="cleared"):
         """Disarm. The node zeroes the command immediately on this. With calling on it is refused
         in FAULT: going to IDLE with no Reset would release a waiting order with only the horn."""
         if self.calling:
@@ -889,6 +920,8 @@ class FollowJob:
         moving = self.state in (RUNNING, HOLD)
         self.state = IDLE
         self._premove = None
+        self._manual = None
+        self._need_pos = ""
         self.hold_cause = ""
         self.accepted_t = None
         self._binding = None
@@ -899,10 +932,217 @@ class FollowJob:
         self.followed_m = 0.0
         self.f.hard_stop()
         if self.trip is not None:
-            self._trip_abort("cleared")
+            self._trip_abort(why)
         self.tape = self._new_tape()
-        self.reason = "cleared"
+        self.reason = why
         return moving
+
+    # -- trip recovery (manuals/trip-recovery-plan.md, owner 2026-12-09) --------------------------
+    def _trip_under_way(self):
+        """A trip that has left HOME and not ended: RUNNING, held, or in the warning of a Start that
+        continues it (a Start from HOME that is still in its warning has driven nothing)."""
+        if self.trip is None:
+            return False
+        if self.state == ARMED:
+            return self._premove is not None and self._premove["kind"] != "start"
+        return self.state in (RUNNING, HOLD)
+
+    def end_trip(self, why):
+        """End the trip on purpose (D2): Reset held END_HOLD_S under AUTO, or End trip on the Run page.
+        The order ends TRIP_ABORTED, the station holds Z1 as for any early end. (ok, message)."""
+        if not self._trip_under_way():
+            return False, "no trip under way"
+        self.clear(why=f"ended by the operator ({why})")
+        self.reason = f"trip ended ({why}): bring the AGV to {self.site['HOME']}"
+        return True, self.reason
+
+    def _reset_keeps_trip(self, req):
+        """D1: a Reset during a trip stops it and holds; it never ends the trip. RUNNING holds
+        `operator`, a warning is cancelled back to its hold, a hold stays what it was."""
+        self._order_refuse_in_state(req)
+        if self.state == ARMED:
+            self._premove_cancel("Reset")
+        elif self.state == RUNNING:
+            self._hold("operator", "Reset pressed")
+        note = "Reset seen: Start continues the trip; Reset held 3 s (or End trip on Run) ends it"
+        if not self._hold_note:
+            self._hold_note = note
+        self.reason = f"held ({self.hold_cause}): {note}"
+        if self.tape is not None:
+            self.tape.events.append(("info", f"Reset during the trip: held ({self.hold_cause}), "
+                                             f"the trip goes on"))
+        return 0.0, 0.0
+
+    @staticmethod
+    def _tape_seen(i):
+        return bool((i.sensor or {}).get("has_track"))
+
+    @staticmethod
+    def _selector_left(i):
+        return bool(i.panel_valid and not i.panel_auto)
+
+    def _authority_lost(self, i, why):
+        """The selector left AUTO, or LEASE_LINE was withdrawn on a fresh lease. Returns the tick's
+        command, or None to carry on through the tick."""
+        if self._selector_left(i):
+            if self._manual is not None:
+                return None                     # already held for the spell
+            if self._trip_under_way():
+                return self._to_manual(why)
+            self._hold("authority", why)        # a plain run: as before, Reset to clear
+            self.state = FAULT
+            return 0.0, 0.0
+        # LEASE_LINE withdrawn (R3/R8): the supervisor holds authority back (an emergency, a stalled
+        # executor). Never the end of the run: the lease is a prerequisite of every Start.
+        if i.emergency:
+            return None                         # the E-stop below holds it as `estop`
+        if self.state == HOLD:
+            return None
+        if self.state == ARMED:
+            return self._premove_cancel(why)
+        self._hold("authority", why)
+        return 0.0, 0.0
+
+    @staticmethod
+    def _new_spell():
+        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": ""}
+
+    def _to_manual(self, why):
+        """D3: the selector left AUTO during a trip. RUNNING holds `manual`; a hold keeps its story if
+        its Start does something of its own, else it becomes `manual`. The spell is tracked from here."""
+        if self.state == ARMED:
+            self._premove_cancel(why)
+        if self.state == RUNNING:
+            self._hold("manual", why)
+        elif self.state == HOLD and self.hold_cause not in _KEEP_ON_MANUAL:
+            if self.tape is not None:
+                self.tape.drop_high("hold (manual)")
+            self.hold_cause = "manual"
+            self._hold_since = self._auto_since = None
+        self._manual = self._new_spell()
+        self.reason = f"held ({self.hold_cause}): MANUAL: jog as needed, then AUTO and Start"
+        if self.tape is not None:
+            self.tape.events.append(("warn", f"selector left AUTO during the trip: held ({self.hold_cause}); "
+                                             f"the trip goes on after AUTO and Start"))
+        return 0.0, 0.0
+
+    def _manual_track(self, i):
+        """Wheel travel (either way) and the net turn of a MANUAL spell. The turn counts only while the
+        wheels move, so a gyro bias at rest adds nothing."""
+        m = self._manual
+        moving = not i.wheels_still
+        if self.step_m is None:
+            if moving and not m["unknown"]:
+                m["unknown"] = "no encoder counts while the AGV was moved"
+            return
+        m["travel"] += abs(self.step_m)
+        if moving:
+            if i.yaw_rate is None:
+                if not m["unknown"] and self.step_m > 0.0:
+                    m["unknown"] = "no yaw rate while the AGV was moved"
+            else:
+                m["yaw_deg"] += math.degrees(i.yaw_rate * i.dt)
+
+    def _manual_why(self):
+        """Why the position after the spell cannot be trusted, or ""."""
+        m = self._manual
+        if m is None:
+            return ""
+        if m["unknown"]:
+            return m["unknown"]
+        if m["travel"] > MANUAL_TRUST_M:
+            return f"moved {m['travel']:.1f} m by hand (over {MANUAL_TRUST_M:g} m)"
+        if abs(m["yaw_deg"]) > MANUAL_TRUST_DEG:
+            return f"turned {m['yaw_deg']:+.0f} deg by hand (over {MANUAL_TRUST_DEG:g} deg)"
+        return ""
+
+    def _recover_tick(self, i, pre):
+        """A held trip after a MANUAL spell, or one that needs I am at: no Start until the position is
+        trusted and the selector is back in AUTO. The Start then goes to the hold's own handling."""
+        cause = self.hold_cause
+        why = self._manual_why()
+        if why and not self._need_pos:
+            self._need_pos = why
+            if self.tape is not None:
+                self.tape.events.append(("warn", f"{NEEDS_POSITION}: {why}"))
+        if self._need_pos:
+            self.reason = (f"held ({cause}): {NEEDS_POSITION} ({self._need_pos}): in MANUAL put the AGV "
+                           f"on the "
+                           f"tape at a stop or junction of the trip, then I am at on Run; or end the trip")
+            return 0.0, 0.0
+        if self._selector_left(i):
+            self.reason = f"held ({cause}): MANUAL: jog as needed, then AUTO and Start"
+            return 0.0, 0.0
+        p = self._prerequisite(i, torque=False) or (
+            "" if self._tape_seen(i) else "the tape is not under the sensor")
+        if i.start_edge and not p:
+            m, self._manual = self._manual, None
+            self._moved_by_hand = True
+            if m is not None and self.tape is not None:
+                self.tape.events.append(("info", f"back in AUTO after MANUAL ({m['travel']:.2f} m, "
+                                                 f"{m['yaw_deg']:+.0f} deg): Start continues the trip"))
+            return self._hold_tick(i, pre)
+        self.reason = (f"held ({cause}): back in AUTO: press Start to continue the trip"
+                       + (f" ({p})" if p else ""))
+        return 0.0, 0.0
+
+    def _relocate_hold(self, why):
+        """Phase 2 (R3): a trip fault that left the position unknown holds `relocate` until I am at."""
+        if self.tape is not None and self.tape.uturn_req is not None:
+            self.tape.abort_u_turn()
+        if self.tape is not None:
+            self.tape.fault = None
+        self.kink = None
+        self._hold("relocate", why)
+        self.kink = None
+        self._need_pos = why
+        self.reason = f"held (relocate): {NEEDS_POSITION}: {why}"
+        return 0.0, 0.0
+
+    def relocate_targets(self):
+        """[{"id", "S", "kind"}]: where I am at may put a held trip, in route order ([] without one)."""
+        if self.trip is None or not hasattr(self.tape, "relocate_targets"):
+            return []
+        return self.tape.relocate_targets()
+
+    def relocate_check(self, label):
+        """(ok, why, target) for I am at <label>: a held trip, the selector in MANUAL on a fresh panel,
+        wheels still, the tape under the sensor, a point of this trip's route."""
+        i = self._i
+        if not self._trip_under_way() or self.state != HOLD:
+            return False, "I am at: only while a trip is held", None
+        if i is None or not self._selector_left(i):
+            return False, "I am at: turn the selector to MANUAL first (a person at the AGV)", None
+        if not i.wheels_still:
+            return False, "I am at: the wheels are moving", None
+        if not (i.sensor or {}).get("has_track"):
+            return False, "I am at: the tape is not under the sensor", None
+        target = next((t for t in self.relocate_targets() if t["id"] == label), None)
+        if target is None:
+            names = ", ".join(t["id"] for t in self.relocate_targets())
+            return False, f"I am at: {label!r} is not on this trip's route ({names})", None
+        return True, "", target
+
+    def relocated(self, target, note=""):
+        """The node moved the locator to target["S"]: the trip goes on from there. Nothing is served
+        (a stop it stands at is met again, and its Start serves it); the spell starts again."""
+        t = self.tape
+        if t.uturn_req is not None:
+            t.abort_u_turn()
+        t.reseat(target["S"])
+        self.kink = None
+        self.corner.cancel()
+        self._post_uturn_m = None
+        self._edge_gone = self._end_gone = 0
+        self._need_pos = ""
+        self._manual = self._new_spell()
+        self._moved_by_hand = True
+        if self.hold_cause != "estop":
+            self.hold_cause = "manual"
+        self._hold_note = f"relocated at {target['id']}" + (f" ({note})" if note else "")
+        self.reason = f"held ({self.hold_cause}): at {target['id']}: AUTO, then Start continues the trip"
+        t.events.append(("info", f"I am at {target['id']}: S {target['S']:.2f} m"
+                                 + (f"; {note}" if note else "")))
 
     # -- the checks --------------------------------------------------------
     def _prerequisite(self, i: Inputs, torque=True):
@@ -1054,9 +1294,12 @@ class FollowJob:
         """Returns (left_rpm, right_rpm). Zero unless actually following."""
         # Every state, MANUAL jogs included: this is how "at Home" is proven.
         self.odometer.update(i.now, i.rfid, i.counts, i.counts_per_rev)
+        self._i = i
         self._loc = i.loc
         self._markers_tick(i.markers)
         self.step_m = self._wheel_travel(i)
+        if self._manual is not None:
+            self._manual_track(i)
         if self.state in (RUNNING, HOLD) and self._blind(i):
             self.blind_m += abs(self.step_m or 0.0)
         req = self._order_take()
@@ -1076,6 +1319,11 @@ class FollowJob:
                 self._premove_cancel("Reset")
             self.reason = "held (estop): Reset seen; press Start to continue"
             return 0.0, 0.0
+        # D1 (owner 2026-12-09): a Reset during a trip never ends it. Contract 13.7 keeps one case: in a
+        # `traffic` hold (REJECTED, ZONE_RELEASE_LOST) the operator Reset still ends the trip.
+        traffic_hold = self.state == HOLD and self.hold_cause == "traffic"
+        if i.reset_edge and self._trip_under_way() and not traffic_hold:
+            return self._reset_keeps_trip(req)
         if i.reset_edge and self.state != IDLE:
             self._order_refuse(req, order.DEPARTURE_REFUSED, order.PREREQUISITE)
             self.reset()
@@ -1109,15 +1357,17 @@ class FollowJob:
         # Authority is re-checked every tick and never debounced: if the lease
         # or the generation moved, something above this layer took control and
         # this run is not entitled to the wheels any more.
-        if self._binding is not None and i.authority != self._binding:
+        # A stale lease (authority None) is not a replaced one: it goes through the prerequisite
+        # debounce ("no fresh control lease"), as the docstring always said (trip-recovery R3).
+        if self._binding is not None and i.authority is not None and i.authority != self._binding:
             self._hold("authority", "the control lease was replaced")
             self.state = FAULT
             return 0.0, 0.0
         taken = self._taken_over(i)
         if taken:
-            self._hold("authority", taken)
-            self.state = FAULT
-            return 0.0, 0.0
+            out = self._authority_lost(i, taken)
+            if out is not None:
+                return out
         if self._zone_lost and self.state in (RUNNING, ARMED, HOLD) and self.hold_cause != "traffic":
             # ZONE_RELEASE_LOST (13.7): the station revoked a zone this AGV is inside. Stop now.
             self._premove = None
@@ -1174,6 +1424,9 @@ class FollowJob:
             # slow-zone exit passed during a hold must still clear its latch - but
             # they cannot start a stop or a U-turn (TapeRun.scan, driving=False).
             self.tape.held_auto = self.hold_cause in self._auto_causes()
+            if hasattr(self.tape, "locate"):
+                # Held too, a trip reads the locator as it is now: after I am at its LOST latch is gone.
+                self.tape.locate(i.loc, 0.0)
             tags = self.tape.scan(i.now, i.rfid, False, self.f)
             # Held for a person, the vehicle is still: a link that dropped and came back cost
             # no tags. A link still down is caught again on the first tick driving. Held for
@@ -1199,6 +1452,8 @@ class FollowJob:
 
     def _hold_tick(self, i: Inputs, pre):
         """Wait for the cause to clear, then resume - or wait for a human."""
+        if self._manual is not None or self._need_pos:
+            return self._recover_tick(i, pre)
         if self._hold_since is None:
             self._hold_since = i.now
         late_field = i.field_clear is False and i.now - self._hold_since <= FIELD_RACE_S
@@ -1239,6 +1494,8 @@ class FollowJob:
             # estop (by default), rfid and authority: a physical Start, not a timer.
             # The drives are in standby here, so torque comes with the Start.
             pre = self._prerequisite(i, torque=False) or self._rfid_check(i)
+            if not pre and self.hold_cause in ("off_tape", "manual") and not self._tape_seen(i):
+                pre = "the tape is not under the sensor"
             if i.emergency:
                 # refused at once, no warning (emergency plan §4): the hold says what to do
                 self.reason = f"held ({self.hold_cause}): {ESTOP_ACTIVE}, then press Start"
@@ -1458,6 +1715,8 @@ class FollowJob:
             t.drop_high(trip, urgent=True)
 
     def _tape_fault(self):
+        if self.trip is not None:
+            return self._relocate_hold(self.tape.fault)
         self.state = FAULT
         self.hold_cause = ""
         self.reason = self.tape.fault
@@ -1466,10 +1725,19 @@ class FollowJob:
 
     def _uturn_fault(self, why):
         self.tape.abort_u_turn()
+        if self.trip is not None:
+            return self._relocate_hold(f"U-turn: {why}")
         self.state = FAULT
         self.hold_cause = ""
         self.reason = f"U-turn: {why}; align the AGV on the tape, Reset, then Start"
         self.f.hard_stop()
+        return 0.0, 0.0
+
+    def _off_tape(self, why):
+        """R3: a trip off its tape holds `off_tape`; back on the tape (MANUAL if needed), Start."""
+        self._hold("off_tape", why)
+        self.kink = None
+        self._hold_note = "put it back on the tape (MANUAL if needed), then AUTO and Start"
         return 0.0, 0.0
 
     def _uturn_tick(self, i: Inputs, tags):
@@ -1649,6 +1917,8 @@ class FollowJob:
 
     def _kink_fault(self, why):
         self.kink = None
+        if self.trip is not None:
+            return self._off_tape(f"kink: {why}")
         self.state = FAULT
         self.hold_cause = ""
         self.reason = f"kink: {why}; align the AGV on the tape, Reset, then Start"
@@ -1791,12 +2061,9 @@ class FollowJob:
         # the vehicle reached the end of the tape, or the tape ended.
         if diag["state"] in ("line_lost", "sensor_lost"):
             if self.trip is not None:
-                # A trip that lost its tape is not over where it stopped: FAULT, not DONE.
-                self._trip_abort(f"tape lost at {self.tape.where()}")
-                self.state, self.hold_cause = FAULT, ""
-                self.reason = "track lost during a trip: bring the AGV to HOME (MANUAL), At home, Reset"
-                self.f.hard_stop()
-                return 0.0, 0.0
+                # A trip that lost its tape is not over where it stopped (trip-recovery R3): held
+                # `off_tape`, Start goes on once the tape is under the sensor again.
+                return self._off_tape(f"tape lost at {self.tape.where()}")
             self.state = DONE
             self.ended_at_end = diag["state"] == "line_lost"
             self.hold_cause = ""

@@ -119,6 +119,11 @@ def parked_at(w, sid, seconds=200.0):
     return w.S - w.at(sid)
 
 
+def relocating(w):
+    """Held for I am at (trip recovery R3): a position fault on a trip."""
+    return w.job.state == lj.HOLD and w.job.hold_cause == "relocate"
+
+
 def go_on(w):
     w.press_start()
     assert w.until(lambda: w.job.state == lj.RUNNING, 2.0), w.job.reason
@@ -321,7 +326,7 @@ def test_an_order_with_no_fork_at_all_still_faults():
     parked_at(w, "ATT")
     w.tape = lambda: CENTRED                        # no junction under the sensor
     go_on(w)
-    assert w.until(lambda: w.job.state == lj.FAULT, 60.0), (w.job.reason, w.S)
+    assert w.until(lambda: relocating(w), 60.0), (w.job.reason, w.S)
     assert "not used" in w.job.reason, w.job.reason
 
 
@@ -400,7 +405,8 @@ def test_a_lost_ordered_tape_faults_at_the_fork_and_is_logged():
             "track_level": 5}
     # Ordered right, the kept (right-most) tape is the one at 0; only the +90 tape stays.
     w.tape = lambda: wrong if node["S_fork"] <= w.S < node["S"] else gone if w.S >= node["S"] else plain()
-    assert w.until(lambda: w.job.state == lj.FAULT, 30.0), (w.job.reason, w.S)
+    # trip recovery R3 (2026-12-09): a position fault holds the trip for I am at, it no longer ends it
+    assert w.until(lambda: relocating(w), 30.0), (w.job.reason, w.S)
     assert "wrong tape at J-B" in w.job.reason and w.S < node["S"] + 0.5, w.job.reason
     assert w.job.tape.fork_log[-1]["verdict"] == "other" or "wrong tape" in w.job.reason
 
@@ -499,19 +505,20 @@ def test_amcl_wrong_tape_at_a_fork_the_mls_judged_ordered_is_overruled_not_a_fau
     # a latch about a fork the MLS did not judge still faults
     w.wrong, w.wrong_node = "wrong branch at J-C: ordered left", "J-C"
     w.tick()
-    assert w.job.state == lj.FAULT and "J-C" in w.job.reason
+    assert relocating(w) and "J-C" in w.job.reason
 
 
-def test_a_wrong_branch_faults_and_aborts_the_trip():
+def test_a_wrong_branch_holds_the_trip_for_i_am_at():
+    """Trip recovery R3 (2026-12-09): it was a FAULT that aborted the trip."""
     w = one_call()
     w.job.trip_call("M1", w.t)
     w.start()
     w.drive(1.0)
     w.wrong = "wrong branch at J-B: ordered right (J-B:right>U), the pose fits J-B:straight>X"
     w.tick()
-    assert w.job.state == lj.FAULT and "wrong branch at J-B" in w.job.reason
+    assert relocating(w) and "wrong branch at J-B" in w.job.reason
     w.tick()
-    assert w.job.trip is None and "ABORTED" in w.job.trip_note
+    assert w.job.trip is not None and "ABORTED" not in w.job.trip_note
 
 
 @pytest.mark.parametrize("setup, needle", [
@@ -536,13 +543,16 @@ def test_an_untaught_trip_is_refused_and_its_calls_wait_again():
     assert [mc for mc, _t in w.job.calls.pending] == ["M1"]
 
 
-def test_reset_mid_trip_aborts_it():
+def test_reset_mid_trip_holds_it():
+    """Trip recovery D1 (2026-12-09): Reset holds a trip, End trip ends it."""
     w = one_call()
     w.job.trip_call("M1", w.t)
     w.start()
     w.drive(1.0)
     w.tick(reset_edge=True)
-    assert w.job.state == lj.IDLE and w.job.trip is None and "ABORTED (reset)" in w.job.trip_note
+    assert w.job.state == lj.HOLD and w.job.hold_cause == "operator" and w.job.trip is not None
+    assert w.job.end_trip("test")[0]
+    assert w.job.state == lj.IDLE and w.job.trip is None and "ABORTED" in w.job.trip_note
 
 
 def test_a_trip_takes_no_hand_orders_and_no_forced_u_turn():

@@ -56,6 +56,7 @@ CAUSE_DEVICE = {
     "rfid_overdue": "rfid",
     "controller": "nav2",
     "trolley": "rear_scanner",
+    "off_tape": "mls",
 }
 
 

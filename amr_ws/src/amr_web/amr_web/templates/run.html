@@ -51,6 +51,11 @@
       <h2>Trip <small>position engine</small></h2>
       <div id="cl-trip" class="tel-grid rows"></div>
       <p id="cl-why" class="note"></p>
+      <div id="cl-recover" hidden>
+        <h2>Position <small>I am at: the trip goes on from a point of its route</small></h2>
+        <p class="note">Selector in <b>MANUAL</b>, the AGV standing on the tape at the point: pick it. Then AUTO and Start. Checked against the map when localization is ready.</p>
+        <div id="cl-points" class="bar"></div>
+      </div>
       <h2>Confirm <small id="cl-confirm-note">by hand: no sensor sees the trolley</small></h2>
       <div class="bar two">
         <button id="cl-released" class="big" data-confirm="confirm_released" title="Before the U-turn (HOLD payload): every trolley of this trip is released">Released</button>
@@ -140,7 +145,30 @@ $('lt-dest').onclick = e => {
 };
 
 $('btn-line-select').onclick = () => act('/api/line/mission', { name: pick.mission, destination: pick.dest });
-$('btn-line-clear').onclick = () => act('/api/line/clear');
+$('btn-line-clear').onclick = () => {
+  if (tripUnderWay) {
+    if (confirm('End the trip? The AGV must then be brought back to HOME.')) trip('end');
+  } else act('/api/line/clear');
+};
+let tripUnderWay = false, pointsFor = '';
+async function loadPoints(key) {
+  if (key === pointsFor) return;
+  pointsFor = key;
+  let r;
+  try { r = await api('/api/line/trip', { action: 'targets' }); } catch (e) { pointsFor = ''; return; }
+  const box = $('cl-points');
+  box.textContent = '';
+  if (!r.data.ok) return;
+  for (const item of String(r.data.message || '').split(' | ')) {
+    const [id, S] = item.split('@');
+    const b = document.createElement('button');
+    b.className = 'tool';
+    b.textContent = id;
+    b.title = `S ${S} m`;
+    b.onclick = () => { if (confirm(`The AGV stands on the tape at ${id}?`)) trip('at', id); };
+    box.appendChild(b);
+  }
+}
 
 // ---- calls ----
 let waiting = new Set(), site = {};
@@ -230,6 +258,11 @@ function calls(ln) {
     document.querySelectorAll('[data-machine]').forEach(b => { if (!waiting.has(b.dataset.machine)) b.disabled = true; });
   }
   const hold = ln.state_name === 'HOLD' ? ln.hold_cause : '';
+  // trip recovery: a held trip may be relocated (I am at); Clear ends a trip under way (End trip)
+  tripUnderWay = ['ARMED', 'RUNNING', 'HOLD'].includes(ln.state_name) && !!ln.trip && !/ABORTED|served/.test(ln.trip);
+  $('btn-line-clear').textContent = tripUnderWay ? 'End trip' : 'Clear';
+  $('cl-recover').hidden = !(tripUnderWay && ln.state_name === 'HOLD');
+  if (!$('cl-recover').hidden) loadPoints(ln.trip); else pointsFor = '';
   tiles('cl-trip', [
     ['Trip', ln.trip || '–', ln.state_name || '', ln.state_name === 'FAULT' ? 'bad' : (hold ? 'warn' : ''), 'key'],
     ['Next', ln.trip_next || '–', ln.station ? `at ${ln.station}` : ''],

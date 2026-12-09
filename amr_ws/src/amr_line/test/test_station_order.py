@@ -185,11 +185,11 @@ def _to_state(w, name):
         waiting_call(w, "M1")
         w.start()
     elif name == "FAULT":
+        # A replaced lease: one of the FAULTs a trip still has (trip recovery 2026-12-09 holds the
+        # others, a wrong branch among them, for I am at).
         waiting_call(w, "M1")
         w.start()
-        w.wrong = "wrong branch"
-        w.tick()
-        w.wrong = ""
+        w.tick(authority=("other", 9))
     else:
         waiting_call(w, "M1")
         w.start()
@@ -259,8 +259,9 @@ def test_a_reset_in_the_same_tick_refuses_the_order():
     w.start()
     w.job.order_request("O1", "M1")
     w.tick(reset_edge=True)
-    assert w.job.state == lj.IDLE and w.job.order is None
-    assert w.refusal() == ("DEPARTURE_REFUSED", "PREREQUISITE")
+    # trip recovery D1: the Reset holds the local trip (it no longer ends it); the order is refused
+    assert w.job.state == lj.HOLD and w.job.hold_cause == "operator" and w.job.order is None
+    assert w.refusal() == ("OTHER_ORDER_ACTIVE", "LOCAL_TRIP"), w.refusal()
 
 
 def _cancel_cases():
@@ -392,9 +393,8 @@ def test_clear_in_fault_unchanged_with_calling_off():
     w = one_call()
     w.job.trip_call("M1", w.t)
     w.start()
-    w.wrong = "wrong branch"
-    w.tick()
-    w.tick()
+    w.tick(authority=("other", 9))
+    w.tick(authority=("other", 9))
     assert w.job.state == lj.FAULT
     w.job.clear()
     assert w.job.state == lj.IDLE
@@ -624,24 +624,39 @@ def test_a_cancelled_warning_at_a_stop_keeps_the_action_running():
     assert (s["start_refused_node"], s["start_refused_reason"]) == ("ATT", "WARNING_CANCELLED")
 
 
-@pytest.mark.parametrize("how", ["selector", "tape", "branch", "clear"])
+@pytest.mark.parametrize("how", ["selector", "tape", "branch", "reset"])
+def test_a_held_trip_keeps_its_order_active(how):
+    """Trip recovery (2026-12-09): MANUAL, the tape lost, a wrong branch and a Reset hold the trip; for
+    the station the order stays active and departed, nothing FAILED, so Z1 is not held for an abort."""
+    w = settled()
+    w.order()
+    assert w.until(lambda: w.job.state == lj.RUNNING, 2.0)
+    w.drive(0.5)
+    no = {"tracks": [], "has_track": False, "nlcp": 0, "track_level": 0}
+    over = {"selector": {"panel_auto": False}, "branch": {}, "reset": {"reset_edge": True},
+            "tape": {"sensor": no}}[how]
+    if how == "branch":
+        w.wrong = "wrong branch at J-B"
+    assert w.until(lambda: w.job.state == lj.HOLD, 30.0, **over), w.job.reason
+    w.drive(0.2)
+    s = snap(w)
+    assert s["active"] and s["departed"] and not s["aborted_reason"] and w.job.trip is not None, s
+    assert s["att_status"] != "FAILED"
+
+
+@pytest.mark.parametrize("how", ["clear", "end", "lease"])
 def test_an_abort_after_departure_reports_trip_aborted(how):
     w = settled()
     w.order()
     assert w.until(lambda: w.job.state == lj.RUNNING, 2.0)
     w.drive(0.5)
-    if how == "selector":
-        w.tick(panel_auto=False)
-        w.tick(panel_auto=False)
-    elif how == "branch":
-        w.wrong = "wrong branch at J-B"
-        w.tick()
-        w.tick()
-    elif how == "clear":
+    if how == "clear":
         w.job.clear()
+    elif how == "end":
+        assert w.job.end_trip("test")[0]
     else:
-        no = {"tracks": [], "has_track": False, "nlcp": 0, "track_level": 0}
-        assert w.until(lambda: not snap(w)["active"], 30.0, sensor=no), w.job.reason
+        w.tick(authority=("other", 9))
+        w.tick(authority=("other", 9))
     s = snap(w)
     assert not s["active"] and s["aborted_reason"] and s["aborted_text"] and s["cancelled_reason"] == ""
     assert w.job.trip is None
