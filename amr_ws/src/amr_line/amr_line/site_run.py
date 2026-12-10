@@ -122,6 +122,10 @@ class ForkWatch:
                 "kept": self.kept, "other": self.other, "single": single, "ticks": self.ticks}
 
 
+# The display calls it turning this close before a U-turn point (a release stop is 0.02 m before its own).
+UTURN_NEAR_M = 0.5
+
+
 class SiteRun(TapeRun):
     def __init__(self, site, trip, route, params, stop_distance_m=None, zones=None, order_id=""):
         super().__init__(None)                      # no tags, no marker zone, no marker run
@@ -828,6 +832,24 @@ class SiteRun(TapeRun):
         self._high = ceiling > cruise + 1.0
 
     # -- display ---------------------------------------------------------------------------
+    def serving(self):
+        """(stop id, at it, U-turn) for the machine operator's view: the stop being made or left, else
+        the next one; whether it is being made; and the U-turn's direction when it comes straight after
+        that stop, or (not at a stop) when the AGV is turning. "" for none."""
+        st = self.stop or {}
+        ahead = [e for n, e in enumerate(self.route.events)
+                 if n >= self._next and n not in self._skip and e["kind"] in ("stop", "uturn")]
+        at = st.get("role") == "station"
+        sid = st["tag"] if at else next((e["id"] for e in ahead if e["kind"] == "stop"), "")
+        turns_next = bool(ahead) and ahead[0]["kind"] == "uturn"
+        if at:
+            turn = turns_next
+        else:
+            turn = bool((self.uturn_snapshot() or {}).get("active")) or st.get("role") == "uturn" or (
+                turns_next and self.S is not None and ahead[0]["S"] - self.S < UTURN_NEAR_M)
+        u = self.trip.uturn() if turn else None
+        return sid, at, (u["direction"] if u else "")
+
     def where(self):
         S = self.S
         return f"S {S:.2f} m ({self.route.where(S)})" if S is not None else "an unknown position"

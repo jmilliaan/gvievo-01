@@ -617,6 +617,9 @@ _SCHEMA = {
         "di_manual_arm":  ("PANEL_DI_MANUAL_ARM", int),
         "debounce_scans": ("PANEL_DEBOUNCE_SCANS", int),
         "coincidence_hold_s": ("PANEL_COINCIDENCE_HOLD_S", float),
+        # Start must stay pressed this long after its debounced edge before it counts (0 = the
+        # edge alone). Noise and mispresses (owner 2026-12-09); see amr_base.panel_io.
+        "start_hold_s":   ("PANEL_START_HOLD_S", float),
         # E-stop signal, Flexi Soft Q3 (emergency-suite plan Part B; HIGH = pressed, owner 2026-11-16)
         # false = DI09 is not read (emergency-suite plan §9, owner 2026-11-17)
         "estop_signal_enabled": ("PANEL_ESTOP_SIGNAL_ENABLED", bool),
@@ -1292,6 +1295,9 @@ def _validate(ns):
     # box. Such a coincidence is held back this long before it is believed (0 disables).
     check(0.0 <= g("PANEL_COINCIDENCE_HOLD_S") <= 5.0,
           "panel.coincidence_hold_s must be in 0..5 s")
+    # Above 2 s it nears the Reset-held-3 s End trip and operators stop trusting the button.
+    check(0.0 <= g("PANEL_START_HOLD_S") <= 2.0,
+          "panel.start_hold_s must be in 0..2 s")
     # The panel is read out of the DI image; without the scan there is nothing
     # to read, and the buttons would be silently dead.
     check(not g("PANEL_ENABLED") or g("DIO_ENABLED"),

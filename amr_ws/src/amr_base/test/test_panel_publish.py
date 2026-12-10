@@ -17,6 +17,7 @@ from amr_base import panel_io
 R, S, A = config.PANEL_DI_RESET, config.PANEL_DI_START, config.PANEL_DI_AUTO
 TICK_S = 0.02  # panel_node rate_hz 50
 SCAN_S = 0.05  # dio.scan_period_s 20 Hz
+HOLD_SCANS = 4  # panel.start_hold_s, shortened: the presses below are 0.3 s
 
 
 def _di(start=False, reset=False):
@@ -31,7 +32,7 @@ def run(buttons, until_s, phase_s=0.0, jitter_s=0.0, seed=1, drop=()):
     windows with no successful scan (the image ages; comms stay ok until the source age).
     -> (published [(t, frame)], every frame [(t, frame)])."""
     rng = random.Random(seed)
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=False)
+    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=False, start_hold_scans=HOLD_SCANS)
     gate = panel_io.PublishGate()
     scans, image, image_t = 0, _di(), None
     next_scan = phase_s
@@ -118,9 +119,10 @@ def test_the_at_home_combination_fires_within_hold_s_plus_50_ms(phase):
     combo = hc.HomeCombo()
     edge_t = fired = None
     for t, f in pub:  # what line_follow_node receives
-        if f.start_edge:
+        if edge_t is None and f.start_held:
             edge_t = t
-        if combo.tick(t, f.valid, f.mode_auto, f.start_held, f.reset_held, f.start_edge, f.reset_edge):
+        assert not f.start_edge, "the combination is not a Start"
+        if combo.tick(t, f.valid, f.mode_auto, f.start_held, f.reset_held):
             assert fired is None, "one fire per hold"
             fired = t
     assert edge_t is not None and fired is not None
@@ -129,7 +131,7 @@ def test_the_at_home_combination_fires_within_hold_s_plus_50_ms(phase):
 
 def test_the_link_edge_is_a_code_not_a_substring():
     """WP-H2: DIO_LINK_LOST / DIO_LINK_OK ride the frame; the PANEL text no longer carries the link."""
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=False)
+    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=False, start_hold_scans=HOLD_SCANS)
     snap = {"comms_ok": True, "di": _di(), "detail": "ok", "rx_age_s": 0.01, "connected": True, "scans": 1}
     f = ad.tick(snap)
     assert f.link == panel_io.LINK_OK and "DIO comms ok" in f.link_text

@@ -23,6 +23,10 @@ Policy that lives here, and nowhere else on the ROS side:
     config.HORN_HOLD_S, so a dead node drops it on the next DIO scan. Nothing gates
     on them; a horn that failed cannot stop a move (README, safety model). The
     legacy setpoint-following horn.* engine is retired (lean plan D16, 2026-11-16).
+  * Start hold (panel.start_hold_s, owner 2026-12-09, 1 s 2026-12-10): a Start edge is published only
+    once Start has stayed pressed that long after its debounced rising edge. Released, an invalid
+    image, or Reset or any other input changing before then drops the press: the operator presses
+    again. start_held stays the level (the At home combination times that). Only removes authority.
   * E-stop signal (panel.di_estop, DI09 = Flexi Soft Q3, emergency-suite plan Part B). Owner
     2026-11-16: active = HIGH (panel.estop_active_high), LOW / no signal = normal; informational,
     not safety. Filtered both ways (active over estop_confirm_scans, clear over debounce_scans)
@@ -93,6 +97,7 @@ class PanelAdapter:
         estop_confirm_scans: int | None = None,
         estop_active_high: bool | None = None,
         estop_signal_enabled: bool | None = None,
+        start_hold_scans: int | None = None,
     ) -> None:
         scans = config.PANEL_DEBOUNCE_SCANS if debounce_scans is None else debounce_scans
         if estop_signal_enabled is None:
@@ -110,6 +115,10 @@ class PanelAdapter:
             hold_s, period = config.PANEL_COINCIDENCE_HOLD_S, config.DIO_SCAN_PERIOD_S
             coincidence_hold_scans = int(math.ceil(hold_s / period))
         self.hold_scans = max(0, coincidence_hold_scans)
+        if start_hold_scans is None:
+            start_hold_scans = int(math.ceil(config.PANEL_START_HOLD_S / config.DIO_SCAN_PERIOD_S - 1e-9))
+        self.start_hold_scans = max(0, int(start_hold_scans))
+        self._start_since: int | None = None  # acquisition of the believed Start edge being held
         # Edge guard (2026-10-24: a phantom START with Manual Arm off in the same scan, selector
         # already AUTO, started a line run with nobody at the box). A Start or Reset edge believed
         # in the same scan as - or the scan after - any other input change is not a hand: it is
@@ -240,8 +249,9 @@ class PanelAdapter:
                 notes.append(f"panel image suspect: {edges} edge with {'/'.join(others) or 'another input'} "
                              f"changing; ignored (raw DI {raw_hex(snapshot.get('di'))})")
                 start = reset = False
+        start = self._start_hold(intent, start, notes)
         if start:
-            notes.append("START edge")
+            notes.append("START edge" + (f" (held {self.start_hold_scans} scans)" if self.start_hold_scans else ""))
         if reset:
             notes.append("RESET edge")
         mode, pend = self._coincidence(intent, pend, notes, snapshot.get("di"))
@@ -295,6 +305,37 @@ class PanelAdapter:
         )
         self._last_frame = frame
         return frame
+
+    def _start_hold(self, intent, edge: bool, notes) -> bool:
+        """The Start edge to publish under panel.start_hold_s. The believed rising edge starts the
+        count (an edge the guard above dropped never does); the edge is published on the acquisition
+        the count reaches start_hold_scans. Anything else first drops the press, never remembers it."""
+        if self.start_hold_scans <= 0:
+            return edge
+        if edge:
+            if intent.reset_held:
+                return False                # the At home combination, not a Start
+            self._start_since = self._acq
+            notes.append("START pressed: keep it pressed")
+            return False
+        if self._start_since is None:
+            return False
+        held = self._acq - self._start_since
+        why = None
+        if not (intent.valid and intent.start_held):
+            why = f"released after {held} of {self.start_hold_scans} scans: too short"
+        elif intent.reset_held:
+            why = "Reset pressed during the hold"
+        elif self._other_changed_scan is not None and self._other_changed_scan > self._start_since:
+            why = "panel image suspect: another input changed during the hold"
+        if why is not None:
+            self._start_since = None
+            notes.append(f"START {why}; ignored")
+            return False
+        if held < self.start_hold_scans:
+            return False
+        self._start_since = None
+        return True
 
     def _release_first(self, pend, levels, enabling, notes) -> panel_core.PendantIntent:
         """Mask every direction still waiting to be released since the last enabling event.

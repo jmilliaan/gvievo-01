@@ -4,7 +4,47 @@
 {# The operator's whole page: what the vehicle is doing, the one sentence about what
    holds it, and the one button that clears it. Everything else is behind "More".
    Fits 1280x720 at ui=l with nothing below the fold. #}
-<section class="home">
+<section class="home" id="home">
+  {# The machine operator's view of a trip (alarms.trip_view, manuals/home-hmi-plan.md): it covers the
+     page while a trip is on, in Indonesian. The server decides; with nothing certain to say it is
+     hidden and the page below is as it was. #}
+  <div id="trip-view" class="trip-view" role="status" hidden>
+    <div class="tv-main">
+      <div class="tv-top" id="tv-top"></div>
+      <div class="tv-big" id="tv-big"></div>
+      <div class="tv-title" id="tv-title"></div>
+      <ol class="tv-steps" id="tv-steps"></ol>
+      <div class="tv-sel" id="tv-sel"></div>
+      <div class="tv-note" id="tv-note"></div>
+    </div>
+    <div class="tv-side">
+      <figure class="tv-turn" id="tv-turn" hidden>
+        {# From above. Two drawings, never one mirrored: the arrow IS the message. #}
+        {% for dir, arc, head in [("cw", "M145 46.4 A70 70 0 1 1 55 46.4", "74.9,29.7 40.9,29.5 69.1,63.3"),
+                                  ("ccw", "M55 46.4 A70 70 0 1 0 145 46.4", "125.1,29.7 159.1,29.5 130.9,63.3")] %}
+        <svg viewBox="0 0 200 190" data-dir="{{ dir }}" hidden aria-hidden="true">
+          <rect x="84" y="68" width="32" height="68" rx="5"/><path class="nose" d="M100 76 l10 16 h-20 z"/>
+          <g class="spin"><path class="arc" d="{{ arc }}"/><polygon points="{{ head }}"/></g>
+        </svg>
+        {% endfor %}
+        <figcaption id="tv-turn-text"></figcaption>
+      </figure>
+      <div class="tv-press" id="tv-press" hidden>
+        {# The left recess of the front panel, as the operator sees it: RESET over START. #}
+        <svg viewBox="0 0 210 170" role="img" aria-label="Tombol START hijau, di bawah tombol kuning">
+          <rect x="4" y="4" width="76" height="162" fill="#7c7c7c" stroke="#14171d" stroke-width="3"/>
+          <rect x="16" y="16" width="52" height="138" fill="#d4d4d4" stroke="#14171d" stroke-width="2"/>
+          <g opacity=".3"><circle cx="42" cy="52" r="20" fill="#9a9a9a"/><circle cx="42" cy="52" r="15" fill="#f2c200"/></g>
+          <circle class="ring" cx="42" cy="116" r="31"/>
+          <circle cx="42" cy="116" r="21" fill="#9a9a9a" stroke="#14171d" stroke-width="2"/>
+          <circle cx="42" cy="116" r="16" fill="#1a8a1a" stroke="#14171d" stroke-width="2"/>
+          <text x="90" y="127" font-size="32">START</text>
+        </svg>
+      </div>
+    </div>
+    <div class="tv-foot"><div id="tv-trip" class="tv-trip"></div>
+      <button type="button" class="tool" id="tv-detail">Detail</button></div>
+  </div>
   {# No navigation switch (2026-10-29): LINE is the only mode a tape vehicle runs in. The
      supervisor enters it at boot and goes back to it by itself after a survey and after
      Recover; IDLE is the engineer's (More), for commissioning or restarting the tape layer. #}
@@ -285,5 +325,36 @@ function render(d) {
     : '<div class="none">nothing standing</div>';
 }
 onAlarms(render);
+
+// The trip view. Detail shows the ordinary page for 30 s. With no answer from the vehicle for
+// TRIP_STALE_MS the view goes, rather than name a machine the AGV may have left.
+const DETAIL_MS = 30000, TRIP_STALE_MS = 4000;
+let trip = null, tripAt = 0, detailUntil = 0;
+function drawTrip() {
+  const now = Date.now(), v = trip && now - tripAt < TRIP_STALE_MS && now > detailUntil ? trip : null;
+  const el = $('trip-view');
+  el.hidden = !v;
+  $('home').classList.toggle('trip-on', !!v);
+  document.documentElement.classList.toggle('trip-on', !!v);
+  if (!v) return;
+  const longest = Math.max(...v.big.map(s => s.length));
+  el.className = `trip-view ${v.level} kind-${v.kind}${v.caution ? ' caution' : ''}${v.press ? ' steps' : ''}`;
+  $('tv-top').textContent = v.top;
+  $('tv-big').className = `tv-big ${longest > 8 || v.big.length > 1 ? 'long' : ''}`;
+  $('tv-big').innerHTML = v.big.map(s => `<span>${esc(s)}</span>`).join('');
+  $('tv-title').textContent = v.title;
+  $('tv-steps').innerHTML = v.steps.map(s => `<li>${esc(s)}</li>`).join('');
+  $('tv-steps').hidden = !v.steps.length;
+  $('tv-sel').textContent = v.selector;
+  $('tv-note').textContent = v.note;
+  $('tv-turn').hidden = !v.uturn;
+  document.querySelectorAll('#tv-turn svg').forEach(s => s.toggleAttribute('hidden', s.dataset.dir !== v.uturn));
+  $('tv-turn-text').textContent = v.uturn === 'ccw' ? 'Berlawanan jarum jam' : 'Searah jarum jam';
+  $('tv-press').hidden = !v.press;
+  $('tv-trip').innerHTML = v.trip.map(m => `<b class="${v.active.includes(m) ? 'on' : ''}">${esc(m)}</b>`).join('');
+}
+onAlarms(d => { trip = d.trip || null; tripAt = Date.now(); drawTrip(); });
+setInterval(drawTrip, 1000);
+$('tv-detail').onclick = () => { detailUntil = Date.now() + DETAIL_MS; drawTrip(); };
 if ($('btn-at-home')) $('btn-at-home').onclick = () => act('/api/line/at_home');
 </script>{% endblock %}

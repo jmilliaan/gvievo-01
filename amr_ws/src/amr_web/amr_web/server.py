@@ -661,6 +661,11 @@ def create_app(
         adapter.emit("warn", "WEB_BUG", f"{where}: {what}")
         return jsonify({"ok": True})
 
+    def _start_hold_s() -> float:
+        from agv_core import config  # noqa: PLC0415
+
+        return float(getattr(config, "PANEL_START_HOLD_S", 0.0))
+
     @app.get("/api/alarms")
     def api_alarms():
         """What is standing against the vehicle, worst first, with the action for each,
@@ -669,8 +674,9 @@ def create_app(
         st = adapter.state()
         rows = standing.apply(alarmview.standing(st), time.time())
         position = alarmview.home_position(st)
+        tile = alarmview.home_tile(st, rows, position, _start_hold_s())
         return jsonify({"alarms": rows, "headline": alarmview.headline(st, rows), "position": position,
-                        "tile": alarmview.home_tile(st, rows, position)})
+                        "tile": tile, "trip": alarmview.trip_view(st, rows, tile, _start_hold_s())})
 
     @app.get("/api/events")
     def api_events():
