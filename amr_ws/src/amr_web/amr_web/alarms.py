@@ -413,6 +413,8 @@ TILE_OK, TILE_WARN, TILE_ERROR, TILE_OFF = "ok", "warn", "error", "off"
 NOT_LOCALIZED = "NOT LOCALIZED"
 CHECKING_POSITION = "CHECKING POSITION"
 ATTENTION = "ATTENTION"
+CONFIRM_TROLLEYS = "LEPAS TROLI"
+LINE_STALE_S = 3.0      # LineState comes at 1 Hz: older than this, it may describe a past stop
 LOCALIZE_STEPS = (
     "Turn the selector to MANUAL.",
     "Drive the vehicle to HOME.",
@@ -433,7 +435,8 @@ def _benign(row: dict, state: dict[str, Any]) -> bool:
     return row["code"] == "DRIVES_NOT_READY" and drives.get("link") == "standby"
 
 
-def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = None) -> dict:
+def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = None,
+              start_hold_s: float = 0.0) -> dict:
     """The Home page's status tile. `rows` is standing() (worst first), `position` is home_position();
     the page draws what this returns and decides nothing. The first rule that matches wins:
 
@@ -448,6 +451,7 @@ def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = N
                                       NAVIGATION: Set position)
         checking   yellow  a position check is running
         fault      red     an ERROR row left
+        confirm    yellow  parked at HOME, the trolleys not confirmed off: START held (2026-12-10, owner)
         attention  yellow  a WARN row that is not benign (e.g. SAFETY_RESET_NEEDED after an E-stop at rest)
         ready      green
     """
@@ -541,9 +545,117 @@ def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = N
                     "Set the position on the Mapping page.", blink=True)
     if errors:
         return tile("fault", TILE_ERROR, STOPPED_NEEDS_YOU, errors[0])
+    # LineState.serve_work is "home" without a trip only while the job waits for that START.
+    if (line.get("serve_work") == "home" and line.get("serve_stopped") and not line.get("trip_machines")
+            and line_name in ("IDLE", "DONE") and line.get("age_s", LINE_STALE_S + 1) <= LINE_STALE_S
+            and mode.get("mode_name") == "LINE"):
+        steps = [{"text": t, "done": False, "now": False}
+                 for t in ("Lepas SEMUA troli dari AGV.", start_text(start_hold_s))]
+        return tile("confirm", TILE_WARN, CONFIRM_TROLLEYS, None, "Troli belum dikonfirmasi lepas",
+                    "AGV tidak bergerak saat START ditekan.", steps, press=("start",),
+                    press_text=f"Tahan START {start_hold_s:g} detik" if start_hold_s > 0 else "Tekan START")
     if worth:
         return tile("attention", TILE_WARN, ATTENTION, worth[0])
     return tile("ready", TILE_OK, READY, None, "The vehicle is fine.", "Nothing to do.")
+
+
+# ---- the machine operator's view of a trip (manuals/home-hmi-plan.md, 2026-12-10) -------------------
+# In Indonesian: it is read by whoever works at the machine, not by the AGV's own operator.
+_WORK_TITLE = {"swap": "TUKAR TROLI", "release": "LEPAS TROLI", "take": "AMBIL TROLI PENUH"}
+_PATH = "Jangan menghalangi jalur AGV."
+
+
+def start_text(hold_s: float) -> str:
+    """The last step wherever a person starts the AGV. hold_s: the profile's panel.start_hold_s."""
+    press = f"TEKAN & TAHAN START (hijau) {hold_s:g} detik" if hold_s > 0 else "TEKAN START (hijau)"
+    return f"Menjauh, lalu {press}."
+
+
+def _machine_names(s: str) -> list[str]:
+    """"BTU24 BTU15" -> ["BTU 24", "BTU 15"]."""
+    out = []
+    for m in (s or "").split():
+        n = len(m.rstrip("0123456789"))
+        out.append(f"{m[:n]} {m[n:]}".strip())
+    return out
+
+
+def trip_view(state: dict[str, Any], rows: list[dict], tile: dict, start_hold_s: float = 0.0) -> dict | None:
+    """The full-page trip view, or None: the Home page shows its status tile. The page draws what this
+    returns and decides nothing.
+
+    None unless it is certain: an emergency, a fault, a stale line state, an error row the tile would
+    show, or a hold this does not explain, all leave the tile up."""
+    line = state.get("line") or {}
+    work, name = line.get("serve_work") or "", line.get("state_name")
+    if not work or line.get("age_s") is None or line["age_s"] > LINE_STALE_S:
+        return None
+    if (state.get("mode") or {}).get("mode_name") != "LINE":
+        return None
+    trip, stopped = _machine_names(line.get("trip_machines", "")), bool(line.get("serve_stopped"))
+    machines, turn = _machine_names(line.get("serve_machines", "")), line.get("serve_uturn") or ""
+    panel = state.get("panel") or {}
+    manual = bool(panel.get("valid")) and not panel.get("mode_auto")
+    start = start_text(start_hold_s)
+
+    def view(kind, level, big, top="", title="", steps=(), note="", uturn="", press=False, caution=False) -> dict:
+        big = [big] if isinstance(big, str) else list(big)
+        return {"kind": kind, "level": level, "top": top, "big": big, "title": title, "steps": list(steps),
+                "note": note, "uturn": uturn, "press": press, "caution": caution, "trip": trip,
+                "active": machines,
+                "selector": "Selektor di MANUAL: putar ke AUTO dulu." if manual and press else ""}
+
+    if not trip:
+        return None
+    if tile["kind"] not in ("running", "stopped"):
+        return None
+
+    cause = line.get("hold_cause") or ""
+    names = machines or ([] if work == "attach" else ["HOME"])
+    if name == "ARMED" or (name == "HOLD" and cause == "pending"):
+        if turn:
+            return view("turning", TILE_WARN, ["AGV", "BERPUTAR"], title="JANGAN MENDEKAT", uturn=turn, caution=True)
+        return view("leaving", TILE_OK, "AGV AKAN JALAN", title="Menjauh dari AGV.")
+    if name == "HOLD" and cause == "field":
+        return view("field", TILE_WARN, "ADA HALANGAN", f"Menuju {' + '.join(names)}" if names else "",
+                    "Jauhkan orang atau barang dari jalur AGV.", note="AGV akan jalan sendiri.",
+                    uturn="" if stopped else turn, caution=bool(turn) and not stopped)
+    if name == "HOLD" and cause == "traffic":
+        return view("traffic", TILE_WARN, ["MENUNGGU", "AGV LAIN"], title="Jangan tekan apa pun.",
+                    note="AGV akan jalan sendiri.")
+    if name == "RUNNING":
+        if turn:
+            return view("turning", TILE_WARN, ["AGV", "BERPUTAR"], title="JANGAN MENDEKAT", uturn=turn, caution=True)
+        if work == "attach":
+            return view("driving", TILE_OK, "ATT", "MENUJU", _PATH)
+        if work == "home":
+            return view("driving", TILE_OK, "HOME", "KEMBALI KE", _PATH)
+        return view("driving", TILE_OK, machines, "MENUJU", _PATH)
+    if not (name == "HOLD" and cause == "station" and stopped):
+        return None             # any other hold: the tile says it
+    if work == "attach":
+        n = len(trip)
+        return view("attach", TILE_WARN, f"PASANG {n} TROLI", "ATT", f"Untuk {' dan '.join(trip)}",
+                    [f"Pasang {n} troli kosong di belakang AGV.", start], press=True)
+    if not machines:
+        return None
+    after = "Klakson berbunyi, lalu AGV jalan."
+    if work == "swap":
+        both = len(machines) > 1
+        return view("stop", TILE_WARN, machines, "BERHENTI DI",
+                    "TUKAR TROLI DI KEDUA MESIN" if both else _WORK_TITLE["swap"],
+                    ["Lepas troli kosong.", "Pasang troli penuh.", start], after, press=True)
+    if work == "take":
+        return view("stop", TILE_WARN, machines, "BERHENTI DI", _WORK_TITLE["take"],
+                    ["Pasang troli penuh di belakang AGV.", start], after, press=True)
+    if work == "release" and turn:
+        return view("stop", TILE_WARN, machines, "BERHENTI DI", "AGV AKAN BERPUTAR!",
+                    ["Lepas SEMUA troli, jauhkan dari AGV.", "Semua orang mundur.", start],
+                    uturn=turn, press=True, caution=True)
+    if work == "release":
+        return view("stop", TILE_WARN, machines, "BERHENTI DI", "LEPAS SATU TROLI",
+                    ["Lepas troli paling belakang.", "Troli yang lain tetap terpasang.", start], after, press=True)
+    return None
 
 
 class StandingTracker:

@@ -254,6 +254,15 @@ def test_config_profile():
             lambda d: d["panel"].update(estop_reset_timeout_s=0.2), "estop_reset_timeout_s")
     refuses("a reset timeout over 30 s is refused",
             lambda d: d["panel"].update(estop_reset_timeout_s=31.0), "estop_reset_timeout_s")
+    # Start hold (owner 2026-12-09): noise and mispresses never start a move.
+    refuses("a profile without panel.start_hold_s is refused",
+            lambda d: d["panel"].pop("start_hold_s"), "missing key")
+    refuses("a negative Start hold is refused",
+            lambda d: d["panel"].update(start_hold_s=-0.1), "start_hold_s")
+    refuses("a Start hold over 2 s is refused",
+            lambda d: d["panel"].update(start_hold_s=2.5), "start_hold_s")
+    check("a Start hold of 0 (the edge alone) loads",
+          load_with(lambda d: d["panel"].update(start_hold_s=0.0)) is None, "refused")
     # Line sensor (mls-marker-plan, 2026-10-09): markers off until the bench passes.
     # 2026-10-23: markers are always on; no profile switch, so no MLS_MARKERS name either.
     check("the MLS is expected on variant 3 with codes 1-3, markers always on",

@@ -563,6 +563,29 @@ class FollowJob:
         return {"trip": self.trip.describe() if self.trip else self.trip_note,
                 "trip_next": nxt, "trip_queue": q, "trip_payload": "" if ok else why}
 
+    def serve_status(self):
+        """The machine operator's view (manuals/home-hmi-plan.md), for LineState: display only."""
+        out = {"trip_machines": "", "serve_machines": "", "serve_work": "", "serve_stopped": False,
+               "serve_uturn": ""}
+        if self.trip is None:
+            if (self._home_confirm_needed() and self.state in (IDLE, DONE) and self._i is not None
+                    and self.parked_at_home(self._i)):
+                out.update(serve_work="home", serve_stopped=True)
+            return out
+        out["trip_machines"] = " ".join(self.trip.machines)
+        if not hasattr(self.tape, "serving"):
+            return out
+        sid, at, turn = self.tape.serving()
+        stopped = at and self.state in (HOLD, ARMED)
+        row = next((p for p in self.trip.plan if p["id"] == sid), None)
+        if row is None:
+            return out
+        work = row["work"]
+        out.update(serve_machines=" ".join(mc for mc, _kind in work), serve_stopped=stopped,
+                   serve_work=work[0][1] if work else row["role"],
+                   serve_uturn="" if at and not stopped else turn)
+        return out
+
     def idle_for_position(self):
         """Nothing is running that a position check could disturb (position_confirm)."""
         return self.state in (IDLE, DONE) and self.trip is None and not self._order_active()
@@ -2537,6 +2560,7 @@ class FollowJob:
         at_home, why = self.at_home()
         return {
             **self.trip_status(),
+            **self.serve_status(),
             "mission": t.name if (self.mission or self.site) and t.name != "empty" else
             (self.site["MISSION_NAME"] if self.site else ""),
             "station": (t.stop or {}).get("where", ""),

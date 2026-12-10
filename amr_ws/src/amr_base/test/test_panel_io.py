@@ -26,7 +26,7 @@ def _snap(di, comms=True, detail="ok", age=0.01, connected=True, new=True):
 
 
 def _adapter():
-    return panel_io.PanelAdapter(debounce_scans=2)
+    return panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2)
 
 
 def _settle(ad, di, n=2, comms=True):
@@ -120,7 +120,7 @@ def _pdi(fwd=False, rvs=False, left=False, right=False):
 
 
 def test_pendant_levels_and_log():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True)
     f = _settle(ad, _pdi())
     assert not any(f.pendant) and "pendant" not in (f.changed or "")
     f = _settle(ad, _pdi(fwd=True))
@@ -136,7 +136,7 @@ def test_pendant_levels_and_log():
 def test_a_pendant_held_at_power_on_or_reconnect_must_be_released_first():
     """WP-A6 (owner, 2026-10-25): no enabling device and the FX3 does not see the pendant, so a
     direction already held when the image (re)baselines publishes idle until let go once."""
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True)
     f = ad.tick(_snap(_pdi(fwd=True)))
     assert not any(f.pendant)  # one scan: not yet believed
     f = ad.tick(_snap(_pdi(fwd=True)))
@@ -176,7 +176,7 @@ def test_manual_arm_is_a_debounced_level_and_dies_with_the_image():
 
 
 def test_pendant_disabled_in_profile_publishes_nothing():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=False)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=False)
     f = _settle(ad, _pdi(fwd=True))
     assert f.valid and not any(f.pendant)
     assert "pendant" not in (f.changed or "")
@@ -192,7 +192,7 @@ def _cdi(auto, fwd=False):
 
 
 def test_selector_and_pendant_changing_together_are_withheld_and_revert_harmlessly():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True, coincidence_hold_scans=30)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True, coincidence_hold_scans=30)
     f = _settle(ad, _cdi(auto=True))
     assert f.mode_auto and not any(f.pendant)
     # the glitch: MANUAL and FWD land in the same scan, hold for 20 scans, then revert
@@ -207,7 +207,7 @@ def test_selector_and_pendant_changing_together_are_withheld_and_revert_harmless
 
 
 def test_a_persisting_coincidence_is_accepted_after_the_hold():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True, coincidence_hold_scans=10)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True, coincidence_hold_scans=10)
     _settle(ad, _cdi(auto=True))
     f = _settle(ad, _cdi(auto=False, fwd=True))
     assert f.mode_auto
@@ -221,7 +221,7 @@ def test_a_persisting_coincidence_is_accepted_after_the_hold():
 
 
 def test_separate_selector_and_pendant_changes_are_immediate():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True, coincidence_hold_scans=30)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True, coincidence_hold_scans=30)
     _settle(ad, _cdi(auto=True))
     f = _settle(ad, _cdi(auto=False))  # key first
     assert not f.mode_auto and "selector MANUAL" in f.changed
@@ -265,7 +265,7 @@ def test_a_lost_connection_invalidates_at_once():
 
 
 def test_a_held_pendant_dies_with_the_source_and_the_coincidence_hold_is_1_5_s():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True)
     fwd = _di(auto=False)
     fwd[config.PENDANT_DI_FWD] = True
     _settle(ad, _di(auto=False))
@@ -288,7 +288,7 @@ def _edi(start=False, reset=False, arm=True, auto=True):
 
 @pytest.mark.parametrize("pendant", [True, False])
 def test_a_start_with_manual_arm_dropping_in_the_same_scan_is_ignored(pendant):
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=pendant, coincidence_hold_scans=30)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=pendant, coincidence_hold_scans=30)
     f = _settle(ad, _edi())
     assert f.valid and f.mode_auto and f.manual_arm
     # the 10:35:49 image: Start up and Manual Arm down together, for 1.0 s
@@ -305,7 +305,7 @@ def test_a_start_with_manual_arm_dropping_in_the_same_scan_is_ignored(pendant):
 
 
 def test_a_start_the_scan_after_another_change_is_ignored_and_a_reset_too():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True, coincidence_hold_scans=30)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True, coincidence_hold_scans=30)
     _settle(ad, _edi())
     ad.tick(_snap(_edi(arm=False)))  # Manual Arm drops first...
     f = ad.tick(_snap(_edi(arm=False, start=True)))  # ...believed off here; Start one raw scan behind
@@ -318,7 +318,7 @@ def test_a_start_the_scan_after_another_change_is_ignored_and_a_reset_too():
 
 
 def test_a_start_well_after_another_change_is_a_press():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True, coincidence_hold_scans=30)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True, coincidence_hold_scans=30)
     _settle(ad, _edi(auto=False))
     f = _settle(ad, _edi())  # selector to AUTO
     assert f.mode_auto
@@ -335,7 +335,7 @@ def test_raw_hex_is_the_di_word():
 
 def test_a_pendant_held_through_manual_arm_switching_on_must_be_released():
     """WP-A6 (c): Manual Arm rising powers the drives; a direction already held waits."""
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True)
     _settle(ad, _pdi())
     f = _settle(ad, _pdi(fwd=True))
     assert f.pendant.fwd  # a normal held jog is unaffected
@@ -351,7 +351,7 @@ def test_a_pendant_held_through_manual_arm_switching_on_must_be_released():
 
 
 def test_holding_the_opposite_direction_does_not_count_as_a_release():
-    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True)
+    ad = panel_io.PanelAdapter(start_hold_scans=0, debounce_scans=2, pendant=True)
     _settle(ad, _pdi(fwd=True))  # held at baseline
     f = _settle(ad, _pdi(fwd=True, rvs=True))  # cancels in the intent, FWD never let go
     assert not any(f.pendant)
@@ -372,3 +372,78 @@ def test_start_and_reset_levels_ride_the_frame_and_its_repeats():
     assert not f.start_held and f.reset_held
     f = ad.tick(_snap(_di(reset=True), comms=False))
     assert not f.valid and not f.reset_held, "an invalid image holds nothing"
+
+
+# --- Start hold (panel.start_hold_s, owner 2026-12-09; 1 s 2026-12-10) ---------------------------
+
+def _held_adapter(scans=4):
+    return panel_io.PanelAdapter(debounce_scans=2, pendant=False, start_hold_scans=scans)
+
+
+def _press(ad, n, **kw):
+    return [ad.tick(_snap(_di(start=True, auto=True, **kw))) for _ in range(n)]
+
+
+def test_the_profile_hold_is_one_second_of_dio_scans():
+    assert config.PANEL_START_HOLD_S == 1.0
+    assert panel_io.PanelAdapter().start_hold_scans == 20 == round(1.0 / config.DIO_SCAN_PERIOD_S)
+
+
+def test_a_held_start_fires_once_after_the_hold_and_never_before():
+    ad = _held_adapter()
+    _settle(ad, _di(auto=True))
+    frames = _press(ad, 12)     # scan 2 is the believed edge, 4 scans of hold: the edge is on scan 6
+    assert [f.start_edge for f in frames] == [False] * 5 + [True] + [False] * 6
+    assert all(f.start_held for f in frames[1:]), "the level is published as before"
+
+
+def test_a_short_press_is_dropped_and_not_remembered():
+    ad = _held_adapter()
+    _settle(ad, _di(auto=True))
+    for _ in range(5):
+        assert not any(f.start_edge for f in _press(ad, 3))
+        f = _settle(ad, _di(auto=True))
+        assert not f.start_edge and "too short" in f.changed
+    assert sum(f.start_edge for f in _press(ad, 6)) == 1, "a full press afterwards counts"
+
+
+def test_a_start_held_since_power_up_or_through_a_dio_gap_never_counts():
+    ad = _held_adapter()
+    assert not any(f.start_edge for f in _press(ad, 40)), "tied down at power-up"
+    _settle(ad, _di(auto=True))
+    _press(ad, 3)
+    ad.tick(_snap(_di(start=True, auto=True), comms=False, detail="timeout"))
+    assert not any(f.start_edge for f in _press(ad, 40)), "held through the gap: a baseline"
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("reset_first", [True, False])
+def test_reset_with_start_is_never_a_start_but_keeps_the_levels(auto, reset_first):
+    ad = _held_adapter()
+    _settle(ad, _di(auto=auto))
+    if reset_first:
+        _settle(ad, _di(reset=True, auto=auto))
+    else:
+        for _ in range(3):
+            ad.tick(_snap(_di(start=True, auto=auto)))
+    frames = [ad.tick(_snap(_di(start=True, reset=True, auto=auto))) for _ in range(12)]
+    assert not any(f.start_edge for f in frames)
+    assert frames[-1].start_held and frames[-1].reset_held, "At home times these"
+    frames = [ad.tick(_snap(_di(start=True, auto=auto))) for _ in range(12)]
+    assert not any(f.start_edge for f in frames), "Reset let go first: Start needs a new press"
+
+
+@pytest.mark.parametrize("change", ["selector", "arm"])
+def test_another_input_changing_during_the_hold_drops_it(change):
+    ad = panel_io.PanelAdapter(debounce_scans=2, pendant=True, coincidence_hold_scans=0, start_hold_scans=6)
+    _settle(ad, _edi(), n=4)
+    for _ in range(3):
+        assert not ad.tick(_snap(_edi(start=True))).start_edge
+    other = _edi(start=True, auto=False) if change == "selector" else _edi(start=True, arm=False)
+    assert not any(ad.tick(_snap(other)).start_edge for _ in range(10))
+
+
+def test_reset_is_not_held_back():
+    ad = _held_adapter(scans=20)
+    _settle(ad, _di(auto=True))
+    assert _settle(ad, _di(reset=True, auto=True)).reset_edge

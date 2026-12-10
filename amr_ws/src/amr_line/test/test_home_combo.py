@@ -5,22 +5,24 @@ DT = 0.02          # the panel's 50 Hz
 
 
 class Panel:
-    """Levels in, edges derived the way PanelScan does (a rising level after the baseline)."""
+    """Levels in, as PanelState carries them."""
 
     def __init__(self, combo, start=False, reset=False, auto=False):
         self.c, self.t = combo, 0.0
         self.start, self.reset, self.auto, self.valid = start, reset, auto, True
+        self.seen = False
 
     def run(self, seconds, start=None, reset=None, auto=None, valid=None, edges=True):
         fired = 0
-        new = (self.start if start is None else start, self.reset if reset is None else reset)
-        se, re = edges and new[0] and not self.start, edges and new[1] and not self.reset
-        self.start, self.reset = new
+        if edges and not self.seen:         # the panel's idle image before anybody touches it
+            self.c.tick(self.t, self.valid, self.auto, self.start, self.reset)
+        self.seen = True
+        self.start = self.start if start is None else start
+        self.reset = self.reset if reset is None else reset
         self.auto = self.auto if auto is None else auto
         self.valid = self.valid if valid is None else valid
         for k in range(max(1, round(seconds / DT))):
-            fired += self.c.tick(self.t, self.valid, self.auto, self.start, self.reset, se and k == 0,
-                                 re and k == 0)
+            fired += self.c.tick(self.t, self.valid, self.auto, self.start, self.reset)
             self.t += DT
         return fired
 
