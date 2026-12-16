@@ -226,6 +226,11 @@ def test_can_monitoring():
 
     # step(): the diagnostic slot is bounded (one SDO per call, U7) and a timeout
     # is stored as None, never a plausible number.
+    check("409Dh, the energy counter, is UINT32 in 0.001 Wh",
+          canmon.OBJECT_BY_KEY["energy_wh"][0] == 0x409D and canmon.OBJECT_BY_KEY["energy_wh"][3:6]
+          == ("u32", 0.001, "Wh"))
+    check("the moving power round is three current readings to one of energy",
+          [o[1] for o in canmon.POWER_OBJECTS] == ["cur_a", "cur_a", "cur_a", "energy_wh"])
     stepper = canmon.MonitorPoller({1: "left", 2: "right"}, objects=canmon.OBJECTS[:2])
     calls = []
 

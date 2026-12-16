@@ -125,6 +125,8 @@ def node_over(world, log):
                                       right_torque_pct=-42.37),
         _wheels_t=0.0, wheels_fresh=float("inf"), _tl_route=None,
         _tl_forks=tl.ForkCursor(),
+        _drives_fresh=lambda now: True, _tl_power=None,
+        _power={"cur_l": 1.25, "cur_r": -0.5, "wh_l": 3.0, "wh_r": None},
         _tl_tick=0, _tl_ready=None, _tl_failed=False, get_logger=lambda: types.SimpleNamespace(
             error=lambda m: pytest.fail(m), warn=lambda m: pytest.fail(m)))
     n.running = 0
@@ -178,6 +180,24 @@ def test_the_node_logs_a_whole_trip_every_fork_and_the_end(tmp_path):
     assert summary["left"]["tq_peak"] is None and summary["left"]["tq_n"] == 0
     assert summary["right"]["tq_peak"] == 42.4 and summary["right"]["over_rated_s"] == 0.0
     assert summary["right"]["ticks"] == n.running
+    power = [r for r in rows if r["k"] == "power"]
+    assert len(power) == 1, "one row until a reading changes"
+    assert (power[0]["cur_l"], power[0]["cur_r"], power[0]["wh_l"], power[0]["wh_r"]) == (1.25, -0.5, 3.0, None)
+
+
+def test_power_summary_takes_energy_as_a_rise_and_counts_reversed_current():
+    def row(**k):
+        return dict({"k": "power", "cur_l": None, "cur_r": None, "wh_l": None, "wh_r": None}, **k)
+    s = tl.power_summary([row(cur_l=2.0, wh_l=10.0, wh_r=5.0), row(cur_l=-0.4, wh_l=10.5, wh_r=0.1)])
+    assert s["left"] == {"n": 2, "cur_min": -0.4, "cur_max": 2.0, "regen": 1, "wh": 0.5}
+    assert s["right"]["wh"] is None, "the counter went back: the drive restarted"
+    assert tl.power_summary([{"k": "tick"}]) == {}
+
+
+def test_a_drive_reading_is_none_when_unread_or_not_in_the_message():
+    from amr_line.line_follow_node import LineFollowNode as N
+    m = types.SimpleNamespace(a=1.23456, b=float("nan"))
+    assert (N._reading(m, "a"), N._reading(m, "b"), N._reading(m, "c")) == (1.235, None, None)
 
 
 def test_a_bug_in_the_logging_is_reported_once_and_the_tick_goes_on():

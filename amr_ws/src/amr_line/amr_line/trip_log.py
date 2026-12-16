@@ -232,6 +232,13 @@ def report(rows):
         lines += ["", f"inside speed zones ({len(zoned) * 0.02:.0f} s running):"]
         lines += [f"  {n * 0.02:6.1f} s  {why[:90]}" for why, n in sorted(whys.items(), key=lambda x: -x[1])]
     lines += drives_lines(drives_summary(rows))
+    power = power_summary(rows)
+    if power:
+        lines += ["", "drive supply (409Bh current, below 0 = into the battery bus; 409Dh energy used):",
+                  f"  {'side':6}{'A min':>8}{'A max':>8}{'rows<0':>8}{'rows':>6}{'Wh':>8}"]
+        for side, d in power.items():
+            lines.append(f"  {side:6}{_fmt(d['cur_min']):>8}{_fmt(d['cur_max']):>8}{d['regen']:>8}"
+                         f"{d['n']:>6}{_fmt(d['wh'], '.2f'):>8}")
     bad = [r for r in events if r.get("level") in ("warn", "error")]
     lines += ["", f"warnings and faults ({len(bad)}):"]
     lines += [f"  {r.get('text', '')[:150]}" for r in bad[:40]]
@@ -303,6 +310,24 @@ def drives_lines(summary):
 
 DRIVES_FIELDS = ("t", "job", "S", "left_set", "right_set", "left_rpm", "right_rpm", "left_tq_pct",
                  "right_tq_pct")
+
+
+def power_summary(rows):
+    """Per side over the `power` rows (2026-12-10): {"left"|"right": {"n", "cur_min", "cur_max", "regen",
+    "wh"}} or {} when the log predates them. regen = rows whose supply current is below zero;
+    wh = the energy counter's rise over the run, None with fewer than two readings or a drive restart.
+    Readings are a few seconds apart, so the peaks are sampled and wh can miss the last seconds."""
+    out = {}
+    power = [r for r in rows if r.get("k") == "power"]
+    for side, c, w in (("left", "cur_l", "wh_l"), ("right", "cur_r", "wh_r")):
+        cur = [r[c] for r in power if r.get(c) is not None]
+        wh = [r[w] for r in power if r.get(w) is not None]
+        if not cur and not wh:
+            continue
+        rising = len(wh) > 1 and all(b >= a for a, b in zip(wh, wh[1:], strict=False))
+        out[side] = {"n": len(cur), "cur_min": min(cur, default=None), "cur_max": max(cur, default=None),
+                     "regen": sum(v < 0 for v in cur), "wh": wh[-1] - wh[0] if rising else None}
+    return out
 
 
 def drives_csv(rows):

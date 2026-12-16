@@ -29,3 +29,10 @@ bool turning
 # amr_line refuses a NEW run at or below monitor.bus_v_trip_low (canmon.supply_refusal). APPEND ONLY.
 float32 left_bus_v
 float32 right_bus_v
+# Drive power, for the run logs only (2026-12-10): the monitor's latest supply current 409Bh (A, negative
+# = the drive feeds the bus) and energy counter 409Dh (Wh, counts up). NaN = not read. Nothing decides
+# on them. APPEND ONLY.
+float32 left_cur_a
+float32 right_cur_a
+float32 left_energy_wh
+float32 right_energy_wh
