@@ -88,9 +88,15 @@ class ForkWatch:
     Each two-track tick notes the ordered side's track and the other. When one track remains and
     stays, it is one of the two: nearer the other means the ordered tape left the sensor. Only a
     clear separation at the end can say so: at a merge the tapes close up, and a single tape that
-    reads double is a few millimetres wide; those are "unjudged"."""
+    reads double is a few millimetres wide; those are "unjudged".
+
+    Nor can a single track in the middle of the two: that is the MLS reading both tapes as one hump,
+    not one tape left (2026-12-14, AGV-2, J-N four times: kept 0, other +32, then one track at +19,
+    called "other" and held on the right tape; J-R3E on every STU trip: 5 / -62, then -23)."""
 
     MIN_SEP_MM = 30.0
+    # The middle this share of the gap between the last two tracks is neither tape.
+    MIDDLE_SHARE = 0.5
     SETTLE_TICKS = 3
 
     def __init__(self, event, positive_is_left):
@@ -120,7 +126,8 @@ class ForkWatch:
             return None
         single = usable[0]["pos_mm"]
         sep = abs(self.kept - self.other)
-        verdict = ("unjudged" if self.crossing or sep < self.MIN_SEP_MM
+        merged = abs(single - (self.kept + self.other) / 2) < sep * self.MIDDLE_SHARE / 2
+        verdict = ("unjudged" if self.crossing or sep < self.MIN_SEP_MM or merged
                    else "other" if abs(single - self.other) < abs(single - self.kept) else "ordered")
         return {"id": self.event["id"], "order": self.event["order"], "verdict": verdict,
                 "kept": self.kept, "other": self.other, "single": single, "ticks": self.ticks}

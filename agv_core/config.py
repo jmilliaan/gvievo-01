@@ -1009,7 +1009,7 @@ def _parse(doc):
         if section == "drivers":
             allowed.add("ramp")
         if section == "dio":
-            allowed |= {"di_names", "do_names", "motion_on", "alarm_on", "movement_horn"}
+            allowed |= {"di_names", "do_names", "motion_on", "alarm_on", "movement_horn", "call_lamp"}
         if section == "lidar":
             allowed |= {"zone_bytes"}
         if section == "mls":
@@ -1045,6 +1045,9 @@ def _parse(doc):
         doc["dio"]["alarm_on"], ns["DIO_NUM_DO"], "dio.alarm_on")
     ns["DIO_MOVEMENT_HORN"] = _read_do_list(
         doc["dio"]["movement_horn"], ns["DIO_NUM_DO"], "dio.movement_horn")
+    # The rotary lamp: a motion output that also flashes with the stop call. [] = it does not.
+    ns["DIO_CALL_LAMP"] = _read_do_list(
+        doc["dio"]["call_lamp"], ns["DIO_NUM_DO"], "dio.call_lamp")
     ns["LIDAR_ZONE_BYTES"] = _read_zone_bytes(
         doc["lidar"]["zone_bytes"], "lidar.zone_bytes")
     ns["MLS_MARKER_CODES"] = _read_marker_codes(
@@ -1314,6 +1317,8 @@ def _validate(ns):
     # -- motion outputs ----------------------------------------------------
     check(set(g("DIO_MOVEMENT_HORN")) <= set(g("DIO_MOTION_ON")),
           "dio.movement_horn must be among dio.motion_on (it is a motion output that yields to the alarm)")
+    check(set(g("DIO_CALL_LAMP")) <= set(g("DIO_MOTION_ON")) - set(g("DIO_MOVEMENT_HORN")),
+          "dio.call_lamp must be among dio.motion_on and not a movement horn (it is the motion lamp)")
     check(not set(g("DIO_MOTION_ON")) & set(g("DIO_ALARM_ON")),
           "dio.motion_on and dio.alarm_on share a channel: one coil, two owners")
     check(0.0 <= g("DIO_CALL_ALARM_ON_S") <= 10.0,
@@ -1817,6 +1822,10 @@ def describe():
             mh = g["DIO_MOVEMENT_HORN"]
             rows.append(_row(section, "movement_horn", "DIO_MOVEMENT_HORN", mh, notes,
                              text=(" \u00b7 ".join(f"DO{c:02d}" for c in mh) + " off while the alarm horn sounds") if mh else "none",
+                             unit=""))
+            cl = g["DIO_CALL_LAMP"]
+            rows.append(_row(section, "call_lamp", "DIO_CALL_LAMP", cl, notes,
+                             text=(" \u00b7 ".join(f"DO{c:02d}" for c in cl) + " also flashes with the stop call") if cl else "none",
                              unit=""))
         if section == "mls":
             rows.append(_row(section, "marker_codes", "MLS_MARKER_CODES",

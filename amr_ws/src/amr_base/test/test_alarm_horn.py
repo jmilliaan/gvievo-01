@@ -2,7 +2,15 @@
 OR warning 2). Running = tracked line RUNNING/HOLD or trackless EXECUTING/BLOCKED."""
 
 from amr_base.hold_policy import CALL_CAUSES
-from amr_base.panel_io import alarm_wanted, call_phase, call_wanted, motion_outputs
+from amr_base.panel_io import (
+    Departure,
+    alarm_wanted,
+    call_phase,
+    call_wanted,
+    coil_image,
+    motion_outputs,
+    premove_wanted,
+)
 
 RUNNING, HOLD, ARMED, DONE = 2, 3, 1, 4  # LineState
 EXECUTING, PAUSED, BLOCKED = 2, 3, 4  # RunState
@@ -36,6 +44,47 @@ def test_the_pre_move_warning_sounds_it_whatever_the_fields_say():
     assert motion_outputs(True, alarm_wanted(True, RUNNING, None, True, True, False), [0, 8], [0]) == {
         0: True, 8: True
     }
+
+
+def _departure_coils(dep, now, line, turning, auto=True):
+    """One panel_node tick: alarm DO0, movement horn DO1, lamp DO3 (AGV-2's channels)."""
+    premove = premove_wanted(auto, line, False)
+    departing = dep.step(now, premove, auto and line == RUNNING, turning)
+    return coil_image(True, alarm_wanted(auto, line, None, True, True, False), turning or departing,
+                      alarm_on=[0], motion_on=[1, 3, 8], movement_horn=[1], lamp=premove, call_lamp=[3])
+
+
+def test_no_gap_from_start_into_driving():
+    dep = Departure()
+    for k in range(125):
+        c = _departure_coils(dep, k * 0.02, ARMED, False)
+        assert (c[0], c[1], c[3]) == (True, False, True), "warning: alarm sound and lamp"
+    for k in range(125, 140):       # RUNNING; the wheels turn 0.1 s later
+        c = _departure_coils(dep, k * 0.02, RUNNING, k >= 130)
+        assert (c[0], c[1], c[3]) == (False, True, True), "movement sound and lamp, same tick"
+
+
+def test_the_bridge_ends_on_movement_a_hold_or_the_limit():
+    def departed():
+        dep = Departure()
+        dep.step(0.0, True, False, False)
+        assert dep.step(0.02, False, True, False)
+        return dep
+    dep = departed()
+    assert not dep.step(0.04, False, True, True), "turned"
+    assert not dep.step(0.06, False, True, False), "then stopped"
+    dep = departed()
+    assert not dep.step(0.04, False, False, False) and not dep.step(0.06, False, True, False), "a hold"
+    dep = departed()
+    assert dep.step(1.0, False, True, False) and not dep.step(1.03, False, True, False), "never turned"
+
+
+def test_a_cancelled_warning_or_manual_gets_no_bridge():
+    dep = Departure()
+    for line, auto in ((0, True), (HOLD, True), (RUNNING, False)):
+        assert _departure_coils(dep, 0.0, ARMED, False)[3]
+        c = _departure_coils(dep, 0.02, line, False, auto)
+        assert not any(c.values()), (line, auto)
 
 
 def test_stale_field_data_does_not_sound_it():

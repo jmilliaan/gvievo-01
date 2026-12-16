@@ -38,6 +38,8 @@ def test_a_swap_names_the_machine_and_how_to_go_on():
 def test_the_text_follows_the_profiles_start_hold():
     assert "detik" not in shown(hold=0.0)["steps"][-1]
     assert "0.5 detik" in shown(hold=0.5)["steps"][-1]
+    short = shown(hold=0.3)["steps"][-1]
+    assert "TEKAN & TAHAN START (hijau) sebentar" in short and "detik" not in short
 
 
 def test_facing_machines_are_both_named():

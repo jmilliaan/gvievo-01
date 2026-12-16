@@ -164,7 +164,18 @@ def test_every_coil_is_low_while_not_normal():
     for alarm in (False, True):
         for turning in (False, True):
             assert panel_io.coil_image(False, alarm, turning, **kw) == {1: False, 0: False, 8: False}
+    off = panel_io.coil_image(False, True, True, lamp=True, call_lamp=[8], **kw)
+    assert off == {1: False, 0: False, 8: False}
     assert set(panel_io.coil_image(False, True, True)) == set(config.DIO_ALARM_ON) | set(config.DIO_MOTION_ON)
+
+
+def test_the_lamp_flashes_with_the_stop_call_and_not_with_a_hazard():
+    kw = dict(alarm_on=[1], motion_on=[0, 3, 8], movement_horn=[0], call_lamp=[3])
+    beat = panel_io.coil_image(True, True, False, lamp=True, **kw)
+    assert beat == {1: True, 0: False, 3: True, 8: False}
+    assert panel_io.coil_image(True, False, False, **kw) == {1: False, 0: False, 3: False, 8: False}
+    assert panel_io.coil_image(True, True, False, **kw)[3] is False, "a hazard alone"
+    assert panel_io.coil_image(True, False, True, **kw)[3] is True, "moving"
 
 
 @pytest.mark.parametrize("state,prev,want", [

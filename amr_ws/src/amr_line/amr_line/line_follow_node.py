@@ -726,7 +726,7 @@ class LineFollowNode(LeanNode):
             self._reset_edge = True
         if m.start_edge or m.reset_edge:
             self._wake()
-        # At home from the panel (amr_line.home_combo): Start + Reset held 1 s under MANUAL. Older
+        # At home from the panel (amr_line.home_combo): Start + Reset held 0.5 s under MANUAL. Older
         # amr_interfaces without the levels: never.
         start_held, reset_held = bool(getattr(m, "start_held", False)), bool(getattr(m, "reset_held", False))
         if self._home_combo.tick(now, bool(m.valid), bool(m.mode_auto), start_held, reset_held):

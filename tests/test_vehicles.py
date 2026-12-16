@@ -201,7 +201,7 @@ def test_wiring():
     switched = set()
     for p in profiles.values():
         d = p["dio"]
-        switched |= {(k, ch) for k in ("motion_on", "alarm_on", "movement_horn") for ch in d[k]}
+        switched |= {(k, ch) for k in ("motion_on", "alarm_on", "movement_horn", "call_lamp") for ch in d[k]}
         # (horn.do_channel went with the horn section, lean plan D16, 2026-11-16)
     open_do = {(k, ch) for k, ch in switched if _unwired(do.get(ch, "not wired"))}
     check("every switched DO is a wired one, apart from KNOWN_OPEN (DO8 in motion_on, decision 15)",

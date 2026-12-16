@@ -4,7 +4,7 @@ Pure and clock-fed: monotonic seconds in, one "fire" out per hold.
 The same press as the web's At home (line_follow_node._at_home), by a person at the vehicle:
 
     MANUAL     only. Under AUTO a Start press is a motion command on its own (a trip from HOME, a
-               resume), acted on at its edge, long before a 1 s hold could say it was meant as At home
+               resume), acted on at its edge, before this hold could say it was meant as At home
     edges      a button counts only once seen up and then down on valid images under MANUAL: a level held
                since the baseline (a button tied down or stuck at power-up, panel.PanelScan hazard 2)
                never does. From the levels, not the published edges: a Start edge comes only after
@@ -16,7 +16,7 @@ It decides nothing about motion: the caller makes the At home request, which the
 in a job that is running, with wheels moving, or under AUTO with station calling on.
 """
 
-HOLD_S = 1.0
+HOLD_S = 0.5      # owner, 2026-12-16 (was 1.0)
 
 
 class HomeCombo:

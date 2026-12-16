@@ -420,7 +420,15 @@ def test_config_profile():
     refuses("a movement horn that is not a motion output is refused",
             lambda d: d["dio"].update(movement_horn=[2]), "among dio.motion_on")
     refuses("one channel as both a motion and an alarm output is refused",
-            lambda d: d["dio"].update(motion_on=[0, 1], alarm_on=[1]), "share a channel")
+            lambda d: d["dio"].update(motion_on=[0, 1], alarm_on=[1], call_lamp=[]), "share a channel")
+    check("the rotary lamp flashes with the stop call and is a motion output",
+          config.DIO_CALL_LAMP == [3] and 3 in config.DIO_MOTION_ON, str(config.DIO_CALL_LAMP))
+    refuses("a call lamp that is not a motion output is refused",
+            lambda d: d["dio"].update(call_lamp=[2]), "dio.call_lamp")
+    refuses("a call lamp that is the movement horn is refused",
+            lambda d: d["dio"].update(call_lamp=d["dio"]["movement_horn"]), "dio.call_lamp")
+    refuses("a profile without dio.call_lamp is refused",
+            lambda d: d["dio"].pop("call_lamp"), "missing key")
     # The stop call (manuals/stop-call-alarm-plan.md, 2026-11-13).
     refuses("a negative stop call on time is refused",
             lambda d: d["dio"].update(call_alarm_on_s=-1.0), "dio.call_alarm_on_s")
