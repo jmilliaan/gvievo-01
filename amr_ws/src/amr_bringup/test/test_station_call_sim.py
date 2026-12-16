@@ -132,8 +132,12 @@ class Host(LeanNode):
         a, b = req.arg.split()
         job = self.world.job
         res.ok, res.message = {"depart": job.order_request, "cancel": job.order_cancel,
-                               "end": job.order_end}[req.action](a, b)
+                               "end": job.order_end, "zone": self._zone}[req.action](a, b)
         return res
+
+    def _zone(self, a, b):
+        job = self.world.job
+        return job.zone_link(time.monotonic()) if (a, b) == ("link", "up") else job.zone_response(a, b)
 
     def publish(self):
         w = self.world
@@ -171,6 +175,7 @@ class Rig:
             ("STATION_ENABLED", True),
             ("STATION_BROKER_HOST", "127.0.0.1"),
             ("STATION_BROKER_PORT", PORT),
+            ("TAPE_LOC_SITE_GROUPS", ()),  # the fixture site has its own groups, not the profile's
         ):
             monkeypatch.setattr(config, k, v)
         self.m = site(trip_calls=1)
