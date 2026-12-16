@@ -3,7 +3,7 @@
 # one message per marker it reported, made in the bus thread at TPDO rate so a code shown
 # for a single 10 ms frame is not lost to the best-effort /amr/line_track.
 #
-# Two kinds of message on ONE topic, like /amr/rfid:
+# Two kinds of message on ONE topic:
 #   heartbeat=false  one per marker: code, raw, where the track was at the read.
 #   heartbeat=true   1 Hz status: markers_ok/status and the counters, seq = the latest event.
 # A change of generation (bus owner restart, MLS rediscovered) breaks continuity: a

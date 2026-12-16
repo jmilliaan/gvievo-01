@@ -33,7 +33,6 @@ MODULES = [
     "test_verify_bus",
     "test_imu",
     "test_rpdo",
-    "test_rfid",
     "test_dio",
     "test_lidar",
     "test_panel",
@@ -181,7 +180,10 @@ MODULES = [
 #   refused when missing / a string / 0, and true loads.
 # + 5 (2026-11-25, owner): test_mls - the user offset calibration (202Bh) runs only over bare floor
 #   and is on the guard's MLS list (AGV-2's own standing field split one tape into two tracks).
-EXPECTED_CHECKS = 1015
+# - 111 (2026-12-16, owner): RFID removed. test_rfid - 82 (module deleted); test_mission - 30
+#   (schema v3: the tag table, branch_latch, destinations and max_tag_gap_m are gone, the three keys
+#   refused by name; line-a deleted); test_config + 1 (a leftover rfid section refused).
+EXPECTED_CHECKS = 904
 
 
 # An exception on a helper thread only prints a traceback by default - the

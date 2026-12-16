@@ -10,9 +10,9 @@ def spy(job):
     calls = []
     real = job.tape.steer
 
-    def steer(sensor, tags, followed_mm, held=False):
+    def steer(sensor, followed_mm, held=False):
         calls.append((job.state, held))
-        return real(sensor, tags, followed_mm, held=held)
+        return real(sensor, followed_mm, held=held)
 
     job.tape.steer = steer
     return calls

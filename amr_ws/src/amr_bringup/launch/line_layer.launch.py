@@ -1,7 +1,7 @@
 """line_layer.launch.py: the tape follower, and nothing else (dual-product plan, Increment 1).
 
 One node. Increment 1 follows straight tape and stops; there is no mission
-store, no RFID station handling and no branch selection yet, so nothing has to
+store, no station handling and no branch selection yet, so nothing has to
 be handed to the layer to start it - which is why `_ready_line` waits only for
 the layer's own LineState on the current generation and makes no RPC.
 

@@ -10,8 +10,7 @@ averaging the teach builder uses). Then, per direction:
 
   M1  along-track repeatability: AMCL's s (latency-compensated: the last pose before the
       read, rolled forward by wheel travel) at every MLS code-3 read, clustered per strip;
-      2 sigma per strip. Without code-3 reads: the RFID encounters, per tag (FALLBACK -
-      the read zone's own scatter is in the number, so it is an upper bound)
+      2 sigma per strip
   M2  lateral residual: AMCL distance from the reference on straights, 2 sigma
   M3  jumps: one AMCL update moving more than 0.15 m away from what the wheels did
   M4  latency: bag receive time - /amcl_pose stamp, p95
@@ -84,7 +83,7 @@ def reference(parts):
 
 def analyse(runs):
     """runs: [{"name", "wheels": [(t, travel)], "poses": [(t_recv, stamp, x, y)],
-    "events": [(t, key)] (code-3 strip reads, or "rfid:<tag>"), "pivots": [(t0, t1)]}].
+    "events": [(t, key)] (code-3 strip reads), "pivots": [(t0, t1)]}].
     Returns {direction: metrics} plus "all"."""
     out = {}
     lat = [p[0] - p[1] for r in runs for p in r["poses"]]
@@ -147,7 +146,7 @@ def _straight(line, s):
 
 
 def _cluster(reads):
-    """Group reads into strips: by key (an RFID tag) and by position along the path."""
+    """Group reads into strips: by key and by position along the path."""
     out = {}
     for key in sorted({x["key"] for x in reads}):
         xs = sorted((x for x in reads if x["key"] == key), key=lambda x: x["s"])
@@ -181,7 +180,7 @@ def verdict(ok):
     return "PASS" if ok else "FAIL"
 
 
-def report(res, cpu=None, fallback=False):
+def report(res, cpu=None):
     lines = []
     for d in ("out", "back"):
         r = res.get(d)
@@ -191,11 +190,10 @@ def report(res, cpu=None, fallback=False):
         lines.append(f"{d}: reference {r['length']:.1f} m")
         for name, v in r["M1"].items():
             ok = not math.isnan(v) and v <= TARGET["M1"]
-            note = " (RFID FALLBACK: read zone scatter included)" if fallback else ""
             lines.append(f"  M1 {name:>12}: 2 sigma {v * 100:6.1f} cm over {r['M1_n'][name]:3d} reads  "
-                         f"{verdict(ok)}{note}")
+                         f"{verdict(ok)}")
         if not r["M1"]:
-            lines.append("  M1: no reference reads (code 3 or RFID) in this direction")
+            lines.append("  M1: no reference reads (code 3) in this direction")
         lines.append(f"  M2 lateral: 2 sigma {r['M2'] * 100:.1f} cm over {r['M2_n']} poses  "
                      f"{verdict(r['M2'] <= TARGET['M2'])}")
         m6 = r["M6"]
@@ -230,7 +228,7 @@ def _stamp(s):
 
 
 def read_run(path):
-    """One run directory -> the dict analyse() takes, and whether it used the RFID fallback."""
+    """One run directory -> the dict analyse() takes."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from bag_report import read_bag  # noqa: PLC0415 - needs rosbag2_py (amr_ws sourced)
 
@@ -249,10 +247,6 @@ def read_run(path):
              for t, m in bag.get("/amcl_pose", [])]
     events = [(_stamp(m.stamp), "code3") for _t, m in bag.get("/amr/line_marker", [])
               if not m.heartbeat and m.code == 3]
-    fallback = not events
-    if fallback:
-        events = [(_stamp(m.header.stamp), f"rfid:{m.rfid_tag}") for _t, m in bag.get("/amr/rfid", [])
-                  if not m.heartbeat and m.rfid_tag]
     pivots, start = [], None
     for _t, m in bag.get("/amr/line_state", []):
         spinning = m.uturn_phase in ("spin", "center", "settle")
@@ -263,7 +257,7 @@ def read_run(path):
             pivots.append((start, stamp))
             start = None
     return {"name": os.path.basename(os.path.normpath(path)), "wheels": wheels, "poses": poses,
-            "events": events, "pivots": pivots}, fallback
+            "events": events, "pivots": pivots}
 
 
 def read_cpu(paths):
@@ -297,15 +291,14 @@ def read_cpu(paths):
 
 
 def main(paths):
-    runs, fallback = [], False
+    runs = []
     for p in paths:
-        run, fb = read_run(p)
-        fallback = fallback or fb
+        run = read_run(p)
         runs.append(run)
         print(f"{run['name']}: {len(run['poses'])} AMCL poses, {len(run['events'])} reference reads, "
-              f"{len(run['pivots'])} pivot(s)" + (" (RFID fallback)" if fb else ""))
+              f"{len(run['pivots'])} pivot(s)")
     print()
-    for line in report(analyse(runs), read_cpu(paths), fallback):
+    for line in report(analyse(runs), read_cpu(paths)):
         print(line)
 
 

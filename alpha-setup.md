@@ -23,7 +23,7 @@ between units are in the table below; everything else is the same on every unit.
 | Station identity (MQTT) | `agv1` | `agv2` (follows the profile name) |
 | Site mission, home | `site-103`, HOME-N2 | its own, HOME-N (owner 2026-11-14; not written yet: its route is not taught) |
 | Active map / tape graph (`~/.amr/line_graph.json`, local) | `rev-boiacca-map-01` rev4 / g13 (2026-11-17) | none yet: rev5 surveyed for it, no graph |
-| Mission | `missions/line-a.json` | the same |
+| Tape mission | none set (`line-a` was removed with RFID, 2026-12-16) | the same |
 | Wired addresses (LAN1, LAN2, `can0` nodes) | section 0 | the same: each unit's wired peers are on its own private links |
 | ROS domain | 10 | 10: DDS is bound to `lo` only (`cyclonedds-local.xml`), so two units on `agv_field` never see each other's topics |
 
@@ -139,7 +139,7 @@ tether come **before** the wired ports, so the PC never loses its internet).
 | 4 | Never sleep, power key ignored | 1 | `systemctl is-enabled sleep.target` = `masked`; `ls /etc/systemd/logind.conf.d/` lists both files |
 | 5 | NetworkManager, no 2-min boot wait | 2.1 | `systemctl is-enabled systemd-networkd-wait-online` = `masked`; `systemctl is-active NetworkManager` = `active` |
 | 6 | Second uplink: Wi-Fi, then phone tether | 2.3, 2.2 (tether file only) | `nmcli -g IP4.ADDRESS dev show wlp1s0` = `192.168.2.120/24`; with the phone plugged in, `ip -br addr show usb0` has an address |
-| 7 | Wired ports + installer file cleaned | 2.2 | `ip -br addr` shows `enp2s0 … 192.168.1.10/24`, `enp3s0 … 192.168.3.2/24`; `ip route \| grep default` has no `enp` (on a bench with the RFID reader and scanner not cabled, `enp2s0`/`enp3s0` have no carrier and show no address: then check the files instead, `ls /etc/netplan/60-rfid-lan1.yaml /etc/netplan/70-nanoscan3.yaml`); `ls /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg` exists |
+| 7 | Wired ports + installer file cleaned | 2.2 | `ip -br addr` shows `enp2s0 … 192.168.1.10/24`, `enp3s0 … 192.168.3.2/24`; `ip route \| grep default` has no `enp` (on a bench with the DIO island and scanner not cabled, `enp2s0`/`enp3s0` have no carrier and show no address: then check the files instead, `ls /etc/netplan/60-rfid-lan1.yaml /etc/netplan/70-nanoscan3.yaml`); `ls /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg` exists |
 | 8 | CANable → `can0` | 3 | `ls -l /dev/canable0` is a link; `ip -br link show can0` says `UP`; serial written into the top table (tell the engineer) |
 | 9 | Platform freeze, ROS 2 Humble | 4 | `apt-cache policy ros-humble-rclpy \| grep -c snapshots.ros.org` ≥ `1`; GRUB fallback written into the top table; `ls /opt/ros/humble/setup.bash`; `dpkg -s ros-humble-rosbag2-storage-mcap ros-humble-sick-safetyscanners2 \| grep -c 'install ok'` = `2` |
 | 10 | Python packages | 5.2 | `python3 -c "import can, pymodbus, flask, waitress, hypothesis, numpy; print(numpy.__version__)"` prints `2.2.6` |
@@ -179,7 +179,7 @@ under another username means editing `amr.service` (`User=`, `Group=`,
 
 | Interface | Driver | Managed by | Address | Peer |
 |---|---|---|---|---|
-| `enp2s0` (LAN1) | `igc` (Intel i226, `8086:125c`) | netplan → networkd | `192.168.1.10/24`, no gateway, no DNS | DIO island `192.168.1.30:502` (Modbus TCP), RFID reader `192.168.1.200:2022` |
+| `enp2s0` (LAN1) | `igc` (Intel i226, `8086:125c`) | netplan → networkd | `192.168.1.10/24`, no gateway, no DNS | DIO island `192.168.1.30:502` (Modbus TCP) |
 | `enp3s0` (LAN2) | `igc` | netplan → networkd | `192.168.3.2/24`, no gateway, no DNS | nanoScan3 `192.168.3.10` (CoLa2 TCP 2122, UDP data → host `:6060`) |
 | `wlp1s0` | `iwlwifi` (Intel 7260) | NetworkManager | per unit (`192.168.2.110/24` unit 1, `192.168.2.120/24` unit 2), gw `192.168.2.5` (station PC, ICS), DNS 1.1.1.1/8.8.8.8, metric 700 | SSID `agv_field` — the operator tablet reaches `http://<unit address>:5001` here |
 | `usb0` | `cdc_ether`/`rndis` | netplan → networkd | DHCP, metric 100 | phone tether: maintenance uplink and remote SSH |
@@ -198,7 +198,6 @@ two wired LANs never carry a default route — a third would blackhole traffic.
 | SICK MLS | node ID 10, 125 kbps, TPDO1 `0x18A` @100 Hz track; yaw-rate TPDO disabled | CANopen SDO (no SOPAS used); 2006h:01 = 3 Standard enhanced for flush diverters, set with `read_mls set-variant --value 3 --go` (2026-10-07) |
 | SICK nanoScan3 | IP `192.168.3.10`; fields, monitoring cases | Safety Designer (read-only for us) |
 | Modbus I/O island | IP `192.168.1.30`, unit 1 | vendor web page |
-| RFID reader (Chafon CF821, CP-203910_V1.13 / RN370MU-910) | IP `192.168.1.200`/24, GW `192.168.1.1`, TCP 2022, MAC `8C:4B:41:3B:CC:A4`, device addr 1. Read back 2026-10-08: WorkMode 1 active, Interface `0x80` RS232 (tags still stream over TCP), Region 1 US 902.75–927.25 MHz (49 × 500 kHz), 30 dBm, Q 4, S0, filter 0, buffer off, remote push off. The profile's `rfid.expect_*` must match; the driver warns on drift. Region change to Indonesia 920–923 MHz (custom region 0) is pending | "UHF Even Reader" V1.6.3, a **Windows** program: `tools/uhf-even/Software/UHF Even Reader V1.6.3/UHF Even Reader.exe` in the repo, run from a laptop on LAN1's subnet; the driver only queries |
 | Jog pendant / panel | DI1 Start, DI2 Reset, DI3 AUTO/MANUAL, DI4–7 FWD/RVS/LEFT/RIGHT, DO0 horn | wiring, `profiles/agv-01.json` |
 
 Nothing in this guide changes those. The profile (`profiles/agv-01.json`) must
@@ -1159,7 +1158,6 @@ reads, no writes: none of these takes `--go`.
 | MLS markers | after 9.2 item 6: the Home marker tile / drive_node's start check | the same as unit 1: markers OK if unit 1's sensor was written with `set-markers --go`, else "sensor not set up". Either way motion is unaffected; with markers not OK a zone mission runs NORMAL |
 | MLS IMU | `python3 -m agv_core.drivers.canbus.read_imu show` | answers with plausible gyro/accel (vehicle still: yaw rate ~0, accel ~1 g); TPDO mapping as unit 1 (the IMU is SDO-polled by drive_node) |
 | I/O island | `ping -c3 -I enp2s0 192.168.1.30` | 0 % loss; panel edges in 9.2 item 7 |
-| RFID reader | **n/a: not used.** `rfid.enabled` is false on both profiles (unified plan decision 23, 2026-11-16) and unit 2 has no reader fitted (owner, 2026-11-18). Skip this row. Only if a profile turns RFID on again: `ping -c3 -I enp2s0 192.168.1.200`, then the driver's start log (`journalctl -u amr \| grep -i rfid`) | n/a. With RFID on: 0 % loss; **no** `expect_*` drift warning: WorkMode 1, region 1, 30 dBm |
 | nanoScan3 | `ping -c3 -I enp3s0 192.168.3.10`; Safety Designer: the project uploaded is the one unit 1 runs (compare the checksum Safety Designer shows) | fields and cases match unit 1; then 9.2 item 8 |
 
 ### 9.2 System acceptance
@@ -1168,7 +1166,7 @@ Run all of these once, in order, before the vehicle leaves the bench.
 
 1. **Cold boot with the monitor unplugged.** `systemctl status amr lightdm canable@can0 nginx` all `active`. Plug the monitor in after 2 min → UI appears, full-screen, native size.
 2. **`ip route`** shows exactly two defaults (`usb0` 100, `wlp1s0` 700) and none via the wired ports. `networkctl list` shows `enp2s0/enp3s0 configured`, `wlp1s0 unmanaged`.
-3. **Peers**: `ping -c3 -I enp2s0 192.168.1.30` and `ping -c3 -I enp3s0 192.168.3.10`, both 0 % loss. (The RFID reader at `192.168.1.200` is not pinged: RFID is off on both units, and unit 2 has no reader.)
+3. **Peers**: `ping -c3 -I enp2s0 192.168.1.30` and `ping -c3 -I enp3s0 192.168.3.10`, both 0 % loss.
 4. **CAN** (service stopped): `candump -n 20 can0` shows TPDOs from `0x181/0x182` and `0x18A`; `python3 -m agv_core.drivers.canbus.verify_bus` → nodes 1, 2, 10 answer; `verify_drivers` → BLV-R identity.
 5. **Bench tools refuse while the service runs** (`/run/lock/amr` owner named in the error).
 6. **`amr.service` reaches IDLE** (RUNBOOK §1 boot check) with `journalctl -u amr.service` free of tracebacks; `pgrep -af 'amr_|nav2|slam_toolbox'` empty after `systemctl stop amr`.

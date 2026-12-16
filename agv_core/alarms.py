@@ -110,19 +110,9 @@ def _rows() -> tuple[Alarm, ...]:
           "Line hold cause 'sensor': no MLS sample for longer than SENSOR_TIMEOUT_S while running. "
           "A silent sensor used to end the run DONE wherever it stopped (unified plan WP-A3). On a "
           "marker run the resume names the distance driven blind."),
-        a("RFID_TAG_OVERDUE", WARN, "start_button", "Stopped: no station tag where one was expected",
-          "Check where the vehicle is on the route (a tag may have been missed), then press Start.",
-          "Line hold cause 'rfid_overdue' (unified plan WP-A7): the run drove further than the "
-          "mission's max_tag_gap_m without reading a tag of its table, so a stop or the U-turn "
-          "tag may have been driven past. Counted afresh from the Start."),
         a("TRACK_LOST", WARN, "start_button", "Stopped: the tape is not under the sensor",
           "Push the vehicle back onto the tape, then press Start.",
           "Line layer hold cause 'track': MLS reports no track for longer than the loss grace."),
-        a("RFID_LINK_LOST", WARN, "start_button", "Stopped: the RFID tag reader is not reporting",
-          "Check the reader and its cable; once it is back, check where the vehicle is, then press Start.",
-          "Line layer hold cause 'rfid': on a mission with tags the RFID stream broke while driving "
-          "(link down, reconnect, encounter buffer overrun), so a stop or the U-turn may have been "
-          "driven past. Never resumes by itself; Start is refused while the link is down."),
         a("TRACK_RATE_LOW", WARN, "engineer", "Stopped: the tape sensor is too slow",
           "Call the engineer: the tape sensor is not keeping up.",
           "Line hold cause 'rate': track_hz below the PID's rate gate (SDO fallback reads ~10 Hz)."),
@@ -301,7 +291,7 @@ def _rows() -> tuple[Alarm, ...]:
         a("IO_ISLAND_LOST", ERROR, "auto", "No link to the I/O island",
           "Check the I/O island's power and its network cable to the PC. It clears when it answers.",
           "DeviceHealth dio LOST/STALE: no successful Modbus scan of the DIO module (dio.ip) within "
-          "the panel's source age. DIO only since decision 23 (no RFID on the cable). The panel "
+          "the panel's source age. DIO only since decision 23. The panel "
           "image is invalid meanwhile: no motion authority (PANEL_STALE, PANEL_LINK_LOST)."),
         a("DIO_SCAN_RETRIED", INFO, "auto", "The I/O island link is flaky",
           "Nothing to do now. If it keeps showing, have the I/O island cable checked.",
@@ -364,7 +354,7 @@ def _rows() -> tuple[Alarm, ...]:
           "slowdown and the recovery ramp over 1 s. Paths and factors: amr_bringup/config/scanner_fields.yaml."),
         a("MARKERS_LOST", WARN, "start_button", "Stopped: the line sensor's markers are not reporting",
           "Check where the vehicle is (the home marker may have been passed), then press Start.",
-          "Line layer hold cause 'markers': a marker run (mission marker_run, no RFID) lost the MLS "
+          "Line layer hold cause 'markers': a marker run (mission marker_run) lost the MLS "
           "marker stream, or marker events, while driving, so the U-turn or home marker may have been "
           "driven past. Never resumes by itself; Start is refused while the stream is down."),
         a("POSITION_UNSURE", WARN, "start_button", "Stopped: not sure enough where it is on the tape",
@@ -443,13 +433,12 @@ def _rows() -> tuple[Alarm, ...]:
           "The state goes UNKNOWN and needs a full debounce to leave. The stop path is the FX3, not this."),
         a("AT_STATION", INFO, "start_button", "Parked at a station",
           "Press Start when the station work is done; it moves after the start delay.",
-          "Tape mission stop row (role always, or the job's destination): a measured stop over "
-          "stop_distance_m after the tag, then a LineState HOLD with cause 'station'. The Home "
-          "stop ends the run (DONE) instead."),
+          "A trip's station stop (amr_line.site_run): a measured stop over stop_distance_m, then a "
+          "LineState HOLD with cause 'station'. The Home stop ends the run (DONE) instead."),
         a("LINE_MISSION", INFO, "auto", "Tape mission event",
-          "Nothing to do; this records what the mission engine did with a tag.",
-          "amr_line.tape_run events: stops, passed destinations, speed toggles, branch orders, "
-          "U-turns, the run's result at Home. The text names the tag and the action."),
+          "Nothing to do; this records what the mission engine did.",
+          "amr_line.tape_run events: stops, speed changes, branch orders, U-turns, the run's "
+          "result at Home. The text names the cue and the action."),
         a("LINE_MARKER", INFO, "auto", "Track marker read",
           "Nothing to do; this records a marker code the line sensor read beside the tape.",
           "MLS marker codes (manuals/mls-marker-plan.md): the sensor decodes the code, drive_node "
@@ -702,8 +691,6 @@ HOLD_CODES = {
     "sensor": "MLS_SILENT",
     "rate": "TRACK_RATE_LOW",
     "authority": "AUTHORITY_LOST",
-    "rfid": "RFID_LINK_LOST",
-    "rfid_overdue": "RFID_TAG_OVERDUE",
     "markers": "MARKERS_LOST",
     "position": "POSITION_UNSURE",
     "payload": "PAYLOAD_UNCONFIRMED",

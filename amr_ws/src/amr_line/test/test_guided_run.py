@@ -24,7 +24,6 @@ FORK = {"tracks": [{"index": 2, "pos_mm": 0, "width": 10}, {"index": 3, "pos_mm"
 
 def started():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False                     # no RFID at all
     w.start()
     w.drive(1.0)
     assert w.job.state == lj.RUNNING, w.job.reason
@@ -226,7 +225,8 @@ def test_the_selection_outlives_a_clear_but_not_a_mission_load():
 
 
 def test_the_speed_toggle_needs_a_guided_mission_with_a_high_zone():
-    cases = (("mru-straight-markers", "guided"), ("line-a", "guided"), ("slow-plain", "no high zone"))
+    cases = (("mru-straight-markers", "guided"), ("basic-high-left", "guided"),
+             ("slow-plain", "no high zone"))
     for name, why in cases:
         w = World(missions.load(name))
         ok, msg = w.job.select_speed(True)
@@ -313,7 +313,7 @@ def test_a_forced_u_turn_can_be_cancelled_and_needs_a_guided_mission():
     w.drive(1.0)
     assert w.until(lambda: w.job.state == lj.DONE, 3.0, sensor=NO_TAPE)
     assert "track lost" in w.job.reason
-    plain = World(missions.load("line-a"))
+    plain = World(missions.load("basic-high-left"))
     ok, msg = plain.job.force_u_turn(True)
     assert not ok and "guided" in msg
 
@@ -418,7 +418,7 @@ def test_continue_is_refused_unless_the_run_ended_track_lost():
     w = started()
     ok, msg = w.job.continue_on_start(True)
     assert not ok and "nothing to continue" in msg
-    plain = World(missions.load("line-a"))
+    plain = World(missions.load("basic-high-left"))
     assert not plain.job.continue_on_start(True)[0]
 
 
@@ -477,7 +477,6 @@ def test_far_from_the_u_turn_a_centre_loss_is_still_the_end_of_the_tape():
 
 def stu_started():
     w = World(missions.load("c-stu-guided"))
-    w.comms = False
     w.start()
     w.drive(1.0)
     assert w.job.state == lj.RUNNING, w.job.reason

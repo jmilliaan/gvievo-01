@@ -52,8 +52,6 @@ CAUSE_DEVICE = {
     "rate": "mls",
     "sensor": "mls",
     "markers": "mls",
-    "rfid": "rfid",
-    "rfid_overdue": "rfid",
     "controller": "nav2",
     "trolley": "rear_scanner",
     "off_tape": "mls",

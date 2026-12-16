@@ -446,21 +446,6 @@ button.dir.stopbtn.active { background:var(--stop); border-color:var(--stop); co
 .lt-lcps b { color:var(--ink); }
 .line-track.stale .lt-bar { opacity:.45; }
 .line-track.stale .lt-head span { color:var(--hazard-ink); }
-.lt-rfid { margin-top:.5rem; padding-top:.4rem; border-top:1px solid var(--rule); }
-.lt-rfid.down .lt-head span { color:var(--hazard-ink); }
-.rf-tags { display:flex; gap:.5rem; margin-top:.35rem; overflow:hidden; min-height:2.1rem; font:400 1.05rem var(--mono); color:var(--ink-2); }
-.rf-tags .none { color:var(--ink-3); }
-.rf-tag { flex:0 0 auto; padding:.2rem .55rem; border:1px solid var(--rule); background:var(--surface-2); white-space:nowrap; }
-.rf-tag b { color:var(--ink); font-weight:600; }
-.rf-tag.fresh { border-color:var(--ok); background:var(--ok); color:var(--surface); }
-.rf-tag.fresh b { color:var(--surface); }
-/* run tracked: the last tag read, big for the 7" HMI */
-.rf-last { display:flex; align-items:baseline; gap:1rem; margin-top:.4rem; padding:.3rem .8rem;
-  border:1px solid var(--rule); background:var(--surface-2); }
-.rf-last b { font:700 4.8rem/1 var(--mono); color:var(--ink); letter-spacing:.04em; }
-.rf-last span { font:400 1.3rem var(--mono); color:var(--ink-2); }
-.rf-last.fresh { border-color:var(--ok); background:var(--ok); }
-.rf-last.fresh b, .rf-last.fresh span { color:var(--surface); }
 /* Run: the follower readout. Under the rail's tiles when it fits there whole
    (run.html placeFollower); else a column beside the picker (.with-follower). */
 .rail-extra { flex:0 1 auto; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:.4rem; }
@@ -470,9 +455,6 @@ button.dir.stopbtn.active { background:var(--stop); border-color:var(--stop); co
 .rail-extra .line-track { width:100%; }
 .rail-extra .lt-head b { white-space:nowrap; }
 .rail-extra .lt-lcps { grid-template-columns:repeat(3,auto); justify-content:space-between; font-size:1rem; }
-.rail-extra .rf-last { align-items:center; }
-.rail-extra .rf-last b { font-size:3.6rem; }
-.rail-extra .rf-last span { font-size:1.1rem; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* Run: the job picker owns the column. Two big actions on top, then touch tiles. */
 .line-job { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:1.2rem; }
 .line-job.with-follower { grid-template-columns:minmax(0,3fr) minmax(22rem,2fr); }

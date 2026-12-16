@@ -84,6 +84,9 @@ def test_config_profile():
     refuses("a partial autopilot section is refused",
             lambda d: d.update({"autopilot": {"k_ratio": 11.3}}),
             "missing key")
+    # 2026-12-16: RFID removed. A profile still carrying the block is from before the removal.
+    refuses("a leftover rfid section is refused (RFID removed)",
+            lambda d: d.update({"rfid": {"enabled": False}}), "unknown top-level")
     refuses("a leftover branch_latch table is refused",
             lambda d: d.update({"branch_latch": []}), "unknown top-level")
     refuses("a leftover stop_until_start_button table is refused",
@@ -185,8 +188,8 @@ def test_config_profile():
 
     refuses("duplicate CAN node IDs are refused",
             lambda d: d["can"].update(sensor_node=2), "distinct")
-    refuses("a non-boolean rfid.enabled is refused",
-            lambda d: d["rfid"].update(enabled=1), "true/false")
+    refuses("a non-boolean dio.enabled is refused",
+            lambda d: d["dio"].update(enabled=1), "true/false")
 
     refuses("a driver timeout inside two heartbeats is refused",
             lambda d: d["timing"].update(driver_timeout_s=0.1),
@@ -637,13 +640,13 @@ def test_params_view():
     # true/false, not Python's True/False - the page is read next to the JSON
     # file it describes, and the two must be the same word.
     check("booleans render as JSON does",
-          rows["rfid.enabled"]["value"] in ("true", "false"),
-          rows["rfid.enabled"]["value"])
+          rows["dio.enabled"]["value"] in ("true", "false"),
+          rows["dio.enabled"]["value"])
     check("a whole float drops its .0",
           rows["vehicle.motor_max_rpm"]["value"] == "4000",
           rows["vehicle.motor_max_rpm"]["value"])
-    # An empty value is a SETTING here (rfid.ignore_tags empty means nothing is
-    # discarded), so it must never render as a blank cell.
+    # An empty value is a SETTING here (an empty list means "none"), so it must
+    # never render as a blank cell.
     check("no cell is blank", all(r["value"] for s in sections
                                   for r in s["rows"]))
 
@@ -667,11 +670,11 @@ def test_tuning_notes_are_parsed_not_restated():
 
     # A heading naming several keys has to reach all of them, or the second and
     # third key look undocumented while their paragraph exists.
-    for key in ("rfid.heartbeat_s", "rfid.heartbeat_timeout_s"):
-        check(f"{key} carries the shared heartbeat note", key in notes)
+    for key in ("dio.call_alarm_on_s", "dio.call_alarm_off_s"):
+        check(f"{key} carries the shared call-alarm note", key in notes)
     check("a key named without its section still resolves",
           "vehicle.invert_right" in notes)
-    check("a section-wide note is kept as such", "rfid.*" in notes)
+    check("a section-wide note is kept as such", "station.*" in notes)
 
     # Attachment, not just parsing: the note has to land on the row.
     rows = rows_by_path(config.describe())
@@ -680,7 +683,7 @@ def test_tuning_notes_are_parsed_not_restated():
     check("a nested ramp row inherits the drivers.ramp note",
           "6083h" in (rows["drivers.ramp.auto.accel"]["note"] or ""))
     check("a section note reaches a row that has none of its own",
-          "CF821" in (rows["rfid.ip"]["note"] or ""))
+          "MQTT" in (rows["station.broker_host"]["note"] or ""))
 
     # Parsing must never be able to take the page down: a docstring rewritten
     # into prose yields no notes, not an exception.

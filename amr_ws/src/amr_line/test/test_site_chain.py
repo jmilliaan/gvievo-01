@@ -109,7 +109,7 @@ def drive(readings=READINGS, bias=0.0, sigma=0.03, until=2.2, start=1.5):
     m = site()
     r = route(m)
     run = site_run.SiteRun(m, tripmod.Trip(m, "B", ["B1"]), r, tl.Params())
-    run.depart(0.0, None)
+    run.depart(0.0)
     jn = next(e for e in r.events if e.get("then"))
     S, followed, seen, k = jn["S_fork"] - start, 0.0, [], 0
     while S < jn["S_fork"] + until and run.fault is None:
@@ -119,10 +119,10 @@ def drive(readings=READINGS, bias=0.0, sigma=0.03, until=2.2, start=1.5):
         _o, nlcp, tracks = readings[k] if readings[0][0] <= o <= readings[-1][0] + STEP_M else (o, 2, [0])
         run.locate({"route": r.ident, "started": True, "S": S + bias, "sigma": sigma, "lost": ""}, 0.0)
         run.advance(STEP_M)
-        run.scan(0.0, None, True, None)
+        run.scan(0.0, True, None)
         if run.fault is not None:
             break
-        choice, _high = run.steer(sensor(tracks, nlcp), [], followed)
+        choice, _high = run.steer(sensor(tracks, nlcp), followed)
         pick = branch.select_track(sensor(tracks, nlcp)["tracks"], choice, vehicle.BRANCH_POSITIVE_IS_LEFT,
                                    followed)
         if pick is not None:
@@ -288,7 +288,7 @@ def drive_with_hold(held, hold_at=HOLD_AT, hold_ticks=150):
     m = site()
     r = route(m)
     run = site_run.SiteRun(m, tripmod.Trip(m, "B", ["B1"]), r, tl.Params())
-    run.depart(0.0, None)
+    run.depart(0.0)
     jn = next(e for e in r.events if e.get("then"))
     S, followed, seen, k, during, at = jn["S_fork"] - 1.5, 0.0, [], 0, None, None
     while S < jn["S_fork"] + 2.2 and run.fault is None:
@@ -302,20 +302,20 @@ def drive_with_hold(held, hold_at=HOLD_AT, hold_ticks=150):
             for i in range(hold_ticks):
                 run.locate(loc, 0.0)
                 run.advance(0.0)
-                run.scan(0.0, None, False, None)
+                run.scan(0.0, False, None)
                 if run.fault is not None:
                     break
                 n, t = flicker(nlcp, tracks) if i % 3 == 2 else (nlcp, tracks)
-                run.steer(sensor(t, n), [], followed, held=held)
+                run.steer(sensor(t, n), followed, held=held)
             during = [t for _S, _s, t in run.decisions[before:]]
             if run.fault is not None:
                 break
         run.locate(loc, 0.0)
         run.advance(STEP_M)
-        run.scan(0.0, None, True, None)
+        run.scan(0.0, True, None)
         if run.fault is not None:
             break
-        choice, _high = run.steer(sensor(tracks, nlcp), [], followed)
+        choice, _high = run.steer(sensor(tracks, nlcp), followed)
         pick = branch.select_track(sensor(tracks, nlcp)["tracks"], choice, vehicle.BRANCH_POSITIVE_IS_LEFT,
                                    followed)
         if pick is not None:

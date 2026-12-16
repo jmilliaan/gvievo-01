@@ -27,25 +27,7 @@ function lineTrack(t) {
   }).join('');
 }
 
-// RFID: the reader link (2 Hz heartbeat) and the last tag passes, newest first. The newest
-// is lit for RF_FRESH_S so a pass is visible while driving. Missing data is not an error:
-// the offline demo server has no reader.
-// The big tag and the status line show a tag only while one is UNDER the reader: cleared
-// after RF_HOLD_S with no read (2026-10-07: a stale 1170 read as "just passed" during a run).
-// The reader's own tag_age_s (since its last read of any tag) plus the heartbeat's age.
-const RF_FRESH_S = 3.0;
-const RF_HOLD_S = 1.0;
-// The one rule for "a tag is under the reader now", shared by this strip and Home's tile.
-function rfidReading(r) {
-  const link = r && r.link, tags = (r && r.tags) || [];
-  const up = !!link && link.age_s <= 2.0 && link.comms_ok;
-  const last = tags[0];
-  const reading = up && !!last && link.tag_age_s >= 0 && link.tag_age_s + link.age_s <= RF_HOLD_S;
-  const why = !link ? 'no reader data' : link.age_s > 2.0 ? `reader silent ${link.age_s.toFixed(1)} s`
-    : !link.comms_ok ? 'reader link down' : '';
-  return { link, tags, up, last, reading, tag: reading ? last.tag : null, why };
-}
-// MLS markers (mls-marker-plan 6.1): the same "up / reading now / last" rule for Home's
+// MLS markers (mls-marker-plan 6.1): the "up / reading now / last" rule for Home's
 // Marker tile. A marker passes under the sensor in ~0.2 s, so the code stays MK_HOLD_S.
 const MK_HOLD_S = 2.0;
 function markerReading(m) {
@@ -61,29 +43,3 @@ function markerReading(m) {
     : status === 'off' ? 'markers off in the profile' : status || 'markers down';
   return { link, events, up, last, code, misconfigured, why };
 }
-function rfidTags(r) {
-  const box = document.querySelector('.lt-rfid');
-  if (!box || box.hidden) return;  // hidden: the profile has the reader off (rfid.enabled)
-  const { link, tags, up, last, reading, why } = rfidReading(r);
-  box.classList.toggle('down', !up);
-  // RSSI of the latest read, and a flag when the reader's own configuration (read back on
-  // connect) is not what the profile expects: a swapped or factory-reset unit. Display only.
-  const mism = (link && link.config_mismatch) || [];
-  const status = document.getElementById('rf-status');
-  status.textContent = (!link ? 'no reader data (rfid_node not publishing)'
-    : why ? why  // silent / link down, worded once in rfidReading
-    : reading ? `link ok · reading ${last.tag}${rssiText(last.rssi_dbm)} · ${link.seq} read`
-    : `link ok · no tag · ${link.seq} read`) + (mism.length ? ' · reader config ≠ profile' : '');
-  status.title = [link && link.reader, ...mism].filter(Boolean).join('\n');
-  const big = box.querySelector('.rf-last');  // Run only: optional
-  if (big) {
-    big.classList.toggle('fresh', reading);
-    big.querySelector('b').textContent = reading ? last.tag : '––';
-    big.querySelector('span').textContent = reading ? `reading · ${clock(last.wall)}` : 'no tag under the reader';
-  }
-  document.getElementById('rf-tags').innerHTML = tags.length
-    ? tags.map((t, k) => `<span class="rf-tag${k === 0 && t.age_s <= RF_FRESH_S ? ' fresh' : ''}" title="pass #${t.seq}${rssiText(t.rssi_dbm)}"><b>${esc(t.tag)}</b> ${clock(t.wall)}</span>`).join('')
-    : '<span class="none">pass a tag under the reader</span>';
-}
-function rssiText(dbm) { return typeof dbm === 'number' ? ` · ${dbm.toFixed(1)} dBm` : ''; }
-function clock(wall) { const d = new Date(wall * 1000); return d.toTimeString().slice(0, 8); }

@@ -65,24 +65,7 @@
       }
     }
   },
-  "rfid": {
-    "enabled": false,
-    "ip": "192.168.1.200",
-    "port": 2022,
-    "interface": "enp2s0",
-    "tag_len": 2,
-    "ignore_tags": [],
-    "recv_timeout_s": 1.0,
-    "silent_warn_s": 60.0,
-    "reconnect_period_s": 2.0,
-    "tag_hold_s": 2.0,
-    "tag_clear_s": 0.5,
-    "heartbeat_s": 0.0,
-    "heartbeat_timeout_s": 3.0,
-    "expect_work_mode": 1,
-    "expect_region": 1,
-    "expect_power_dbm": 30
-  },
+
   "dio": {
     "motion_on": [0, 3, 8],
     "alarm_on": [1],

@@ -47,21 +47,18 @@ string mission              # "" = plain line following
 string station              # route stage: current station id
 string next_station
 string branch_intent        # straight | left | right
-bool slow_zone              # junction slow zone (branch_latch slow_speed): no HIGH through it
+bool slow_zone              # retired junction slow zone: always false (the field stays)
 string uturn_phase          # "" | stopping | spin | center | settle
-string last_tag             # last RFID encounter and what the engine did with it
-string last_tag_action
 string stop_where           # the station being stopped at / parked at
 
-# Tag-table job (2026-10-08). APPEND ONLY. Empty/false with no destination mission.
-# station / next_station above now carry: the stop being made, and the destination.
-string destination          # the job's destination stop label; "" = none (spent at Home)
-bool at_home                # last tag read was Home and the wheels have not left it
+# Home and the run's result (2026-10-08). APPEND ONLY. last_tag, last_tag_action and
+# destination were removed with RFID (2026-12-16).
+bool at_home                # a site mission: parked at HOME (the trip's own predicate)
 string home_detail          # why not at Home, for the readiness list
-string job_result           # how the last run ended at Home: "MRU2 served" | "... MISSED ..."
+string job_result           # how the last run ended at Home
 
 # Tracked speeds (tracked-speed-plan-1, 2026-10-08). APPEND ONLY.
-bool high_speed             # HIGH granted (RFID high zone), else NORMAL
+bool high_speed             # HIGH granted (MLS marker high zone or trip area), else NORMAL
 string speed_reason         # why: zone entry, budget used, late exit, curve guard, hold...
 
 # Drive power (2026-10-08). APPEND ONLY. What the follower asks of drive_node's power
@@ -103,7 +100,7 @@ string trip_next            # what comes next: "stop MW-1 in 3.2 m", "right at J
 string trip_queue           # machines waiting, in call order, space-separated ("MRU3 MRU1")
 string trip_payload         # why the next trip may not leave HOME ("" = trolleys confirmed off)
 # The device the hold blames (amr_base.hold_policy.CAUSE_DEVICE: scanner, safety_chain, dio,
-# drives, mls, rfid, nav2), "" when no single device or not held (unified plan WP-A2).
+# drives, mls, nav2), "" when no single device or not held (unified plan WP-A2).
 string hold_device
 # NORMAL+ (2026-11-11). APPEND ONLY. Which speed above the cruise a trip's zone grants: "normal"
 # (none), "plus" (NORMAL+, 0.65 m/s) or "high". high_speed above stays true for both plus and high.

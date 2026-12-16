@@ -11,7 +11,7 @@ fails silently. test_qos.py pins each profile.
   LATCHED       state a late joiner must get at once (mode, lease, panel, run
                 state): depth 1, reliable, transient local
   EVENT_STREAM  every message counts and none may be dropped behind a newer one
-                (RFID encounters, MLS markers, operator events): depth 50,
+                (MLS markers, operator events): depth 50,
                 reliable, volatile
 """
 

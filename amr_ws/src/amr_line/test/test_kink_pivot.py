@@ -98,7 +98,6 @@ class Plant:
 def run(path, seconds=25.0, mission="c-mru-guided", hold_at=None):
     """Start on the tape before the corner and drive. Returns (world, plant)."""
     w = World(missions.load(mission) if mission else None)
-    w.comms = False
     w.integrate = False
     p = Plant(path)
     w.start()
@@ -154,7 +153,6 @@ def test_plain_following_at_normal_speed_too():
 
 def test_pivoting_is_reported_while_it_turns():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.start()
     w.drive(2.0)
     edge = {"tracks": [{"index": 2, "pos_mm": -95, "width": 10}], "has_track": True, "nlcp": 2,
@@ -168,7 +166,6 @@ def test_pivoting_is_reported_while_it_turns():
 
 def test_the_tape_end_near_the_centre_is_still_the_end():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.start()
     w.drive(2.0)
     w.drive(2.0, sensor=NO_TAPE)
@@ -177,7 +174,6 @@ def test_the_tape_end_near_the_centre_is_still_the_end():
 
 def test_a_one_tick_flicker_at_the_edge_is_not_a_corner():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.start()
     w.drive(2.0)
     edge = {"tracks": [{"index": 2, "pos_mm": 70, "width": 10}], "has_track": True, "nlcp": 2,
@@ -190,7 +186,6 @@ def test_a_one_tick_flicker_at_the_edge_is_not_a_corner():
 
 def test_no_tape_within_kink_max_deg_faults_for_a_person():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.start()
     w.drive(2.0)
     edge = {"tracks": [{"index": 2, "pos_mm": 90, "width": 10}], "has_track": True, "nlcp": 2,
@@ -225,7 +220,6 @@ def test_a_protective_stop_mid_pivot_resumes_the_search():
 
 def test_a_corner_on_the_u_turn_creep_is_not_the_tape_end():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.integrate = False
     p = Plant(kink(-50.4))                  # the corner 1.2 m ahead, inside max_approach_m
     w.start()
@@ -288,7 +282,6 @@ def test_the_split_takes_the_ordered_leg_and_spends_the_order():
 
     for side, sign in (("left", 1.0), ("right", -1.0)):
         w = World(missions.load("c-mru-guided"))
-        w.comms = False
         w.integrate = False
         p = Split()
         w.start()

@@ -1,24 +1,17 @@
 """Tape-AGV missions: missions/<name>.json, validated against the vehicle profile.
 
-Schema v2 (2026-10-08): the mission IS the site's RFID tag reference table. One
-row per tag, and the row says everything the tag does:
+Schema v3 (2026-12-16): RFID is removed. A tape mission is a branch rule, a speed rule and,
+optionally, a marker run or a guided run:
 
-    stop          decelerate to rest over stop_distance_m, then by role:
-                    home         the run ends there (DONE); the next run is a new job
-                    always       wait for the physical Start, every pass
-                    destination  stop only when it is the job's destination, and
-                                 only until it has been served once
-    u_turn        decelerate to approach_mps within decel_m, creep until the tape
-                  ends, stop at once (at creep speed or not), pivot (cw|ccw) until
-                  the tape is reacquired and centred - 180 deg by geometry, the
-                  encoders only gate it (amr_line.uturn)
-    ignore_s      after a read is ACTED ON, the same tag is ignored this long.
-                  A stop's window restarts at departure, since a parked vehicle
-                  outlasts any window.
+    mission_name      the file name
+    branch_default    straight | left | right: what the vehicle does at every fork
+    high_zone         null or the MLS marker pair below
+    marker_run        optional, below
+    guided            optional, below
 
-RFID decides WHERE TO STOP; the MLS marker codes decide SPEED (operator, 2026-10-09).
-The v2.1 RFID zone rows (zone_outer/zone_inner) and the v2 speed_toggle are refused:
-speed zones work whatever the RFID setting is, and RFID never changes the speed.
+The v2 tag table ("tags"), the RFID branch orders ("branch_latch") and the missed-tag
+backstop ("max_tag_gap_m") went with the RFID reader; each is refused by name, so an old
+file fails loudly instead of half-loading.
 
 high_zone (v2.2, 2026-10-09): null (the run stays at NORMAL) or
     {"pair_spacing_m": 0.5, "outer_code": 2, "inner_code": 1}
@@ -30,39 +23,29 @@ else may use them. There is no HIGH distance budget (2026-10-24, operator: slowd
 are marker codes, or localization later); shortest_straight_m is refused by name.
 Marker events are always on (2026-10-23): a mission without a high_zone runs NORMAL only.
 
-Branching stays its own table (branch_latch + branch_default) and its own engine
-(amr_line.branch): speed, stops and branch orders never share a tag.
-
 v1 (gy-demo's route sequence, route_guard, stop_until_start_button, u_turn,
 outbound/inbound direction) is retired: a v1 document is refused by name rather
-than half-loaded. The repo ships no site mission; "empty" (or no mission) is
-plain line following. missions/empty.json, when present, is what plain line
-following runs - the site's U-turn tags, so a vehicle without a job still turns
-at the tape ends (2026-10-08).
+than half-loaded. "empty" (or no mission) is plain line following.
 
     list_missions()          -> ["empty", ...]
     load(name, vehicle=None) -> dict of the names below, or MissionError
-    destinations(m)          -> the destination labels, in table order
     summary(m)               -> the picker's note: branch rule, speed rule
 
-The four basic jobs (2026-10-23) are plain line following with the site's U-turn tags:
-empty (always left), basic-right, basic-high-left, basic-high-right (high zones on the
-line-a marker pair).
+The four basic jobs (2026-10-23) are plain line following: empty (always left),
+basic-right, basic-high-left, basic-high-right (high zones on the marker pair).
 
-MISSION_NAME, BRANCH_DEFAULT, BRANCH_LATCH, TAGS {tag: row}, HOME (row | None),
-DESTINATIONS (labels), HIGH_ZONE ({"inner", "outer" (marker codes, int), "arm_m",
-"spacing_m"} | None), MARKER_RUN (dict | None, below).
+MISSION_NAME, BRANCH_DEFAULT, HIGH_ZONE ({"inner", "outer" (marker codes, int), "arm_m",
+"spacing_m"} | None), MARKER_RUN (dict | None, below), GUIDED (dict | None, below).
 
-marker_run (optional, 2026-10-18, tracked plan 3 section 7.5): a run with no RFID at all,
-for the straight in front of MRU. Two MLS marker codes do what tags 0180 and Home did:
+marker_run (optional, 2026-10-18, tracked plan 3 section 7.5): a run cued by MLS markers,
+for the straight in front of MRU. Two marker codes: the U-turn and the home stop.
     {"uturn_code": 2, "home_code": 1, "direction": "cw", "approach_mps": 0.1,
      "decel_m": 0.3, "max_approach_m": 2.0, "stop_distance_m": 0.5, "label": "T-HOME"}
-Out: the first uturn_code starts the U-turn approach (as a u_turn tag row). Back, after
-the pivot: the first home_code ends the run at home (a measured stop, DONE); a uturn_code
-there means the home marker was missed - FAULT at once (the backstop strip). The codes
-mean nothing else, so the block is refused with a high_zone that uses either of them
-(2026-10-24: a zone on other codes is allowed, and the home stop is then checked from
-HIGH) and with any RFID tag or branch row.
+Out: the first uturn_code starts the U-turn approach. Back, after the pivot: the first
+home_code ends the run at home (a measured stop, DONE); a uturn_code there means the home
+marker was missed - FAULT at once (the backstop strip). The codes mean nothing else, so
+the block is refused with a high_zone that uses either of them (2026-10-24: a zone on
+other codes is allowed, and the home stop is then checked from HIGH).
     Optional "home_arm_m" (2026-10-23): ONE code for both, told apart by wheel travel. A read
     of the shared code is ignored until home_arm_m has been driven from either end: since
     Start out (the departure crosses the home strip), since the pivot back (after the
@@ -71,10 +54,9 @@ HIGH) and with any RFID tag or branch row.
 
 guided (optional, 2026-10-23): {"cruise_mps": 0.3}. A walked run: the engineer gives each
 branch order by hand (left / straight / right, one shot, consumed by the next fork) and the
-follower never exceeds cruise_mps outside HIGH. Refused with RFID branch rows (two sources
-of orders would race). A high_zone is allowed since 2026-10-24 but starts switched off: the
-guided page's speed toggle (NORMAL / HIGH, NORMAL at every mission load) lets the marker
-pair grant HIGH. The codes still decide where HIGH begins and ends.
+follower never exceeds cruise_mps outside HIGH. A high_zone is allowed since 2026-10-24 but
+starts switched off: the guided page's speed toggle (NORMAL / HIGH, NORMAL at every mission
+load) lets the marker pair grant HIGH. The codes still decide where HIGH begins and ends.
 Optional "uturn" (2026-11-18, AGV-02 C-STU teach pass, no MLS markers):
 {"direction": "cw"|"ccw", "approach_mps", "decel_m", "max_approach_m"}. The guide page's
 "U-turn at tape end" then starts the U-turn approach at once: slow to approach_mps within
@@ -91,101 +73,20 @@ from agv_core.config import ConfigError, _coerce
 
 MISSION_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "missions")
 
-ACTIONS = ("stop", "u_turn")
-# The outer marker waits this far beyond the pair spacing for its inner marker. RFID
-# needed 1.0 m (first reads of a 0.5 m pair landed 0.65-0.99 m apart, 2026-10-08); an
+# The outer marker waits this far beyond the pair spacing for its inner marker. An
 # MLS marker is reported at a fixed point - FailSafe, after the 100 mm marker plus the
 # t90 filter delay, the same lag for both - so 0.15 m covers encoder scale and skew.
 # Wider is safe (an expired arm is NORMAL) but it must stay below the exit-outer ->
 # entry-outer distance through a corner.
 ZONE_ARM_TOLERANCE_M = 0.15
-ROLES = ("home", "always", "destination")
-
-# Keys per action, beyond the common tag/action/ignore_s. "label" is optional on
-# u_turn and speed_toggle rows, required on stops (the operator picks by it).
-_KEYS = {
-    "stop": {"stop_distance_m", "role", "label"},
-    "u_turn": {"direction", "approach_mps", "decel_m", "max_approach_m"},
-}
-_COMMON = {"tag", "action", "ignore_s"}
-_OPTIONAL = {"stop": set(), "u_turn": {"label"}}
 
 _V1_KEYS = ("route", "route_guard", "stop_until_start_button", "u_turn")
+# Removed with RFID (schema v3, 2026-12-16): refused by name.
+_RFID_KEYS = ("tags", "branch_latch", "max_tag_gap_m")
 
 
 class MissionError(ConfigError):
     """A mission file that cannot be run as written."""
-
-
-def _tag(raw, width, where, ignored):
-    """The reader hands tags over as hex text (rfid.tag_of): a JSON number, a
-    wrong width or an ignored tag is a rule that never fires, and fails silently."""
-    if not isinstance(raw, str):
-        raise ConfigError(f"{where}: expected a {width}-character hex string like \"0010\", "
-                          f"got {raw!r}. Tag ids come from rfid.tag_of() as hex text, "
-                          f"so a number never matches.")
-    tag = raw.strip().upper()
-    if len(tag) != width or any(c not in "0123456789ABCDEF" for c in tag):
-        raise ConfigError(f"{where}: expected {width} hex characters as the RFID panel "
-                          f"shows them, got {raw!r}")
-    if tag in ignored:
-        raise ConfigError(f"{where}: {tag} is also in rfid.ignore_tags, so the reader "
-                          f"discards it before any rule can see it")
-    return tag
-
-
-def _read_branch_latch(rows, tag_len, ignore_tags):
-    """branch_latch -> validated rows, or [] when there are no junctions.
-
-    An entry tag sets a direction and an exit tag clears it (branch.Ladder).
-    Every check here exists to stop a rung being silently DEAD: a tag that never
-    matches produces no error, no log line and no motion - the AGV simply drives
-    past the junction.
-
-    slow_speed is OPTIONAL and must be false (2026-10-09, operator: no RFID tag affects the
-    speed - the MLS marker codes do). It is still type-checked: the string "True" is
-    refused, not silently accepted as truthy.
-    """
-    if not isinstance(rows, list):
-        raise ConfigError("branch_latch: expected a list")
-    want = {"entry_tag", "exit_tag", "branch"}
-    optional = {"slow_speed"}
-    width = tag_len * 2
-    seen = {}
-    out = []
-    for i, row in enumerate(rows):
-        where = f"branch_latch[{i}]"
-        if not isinstance(row, dict):
-            raise ConfigError(f"{where}: expected an object")
-        unknown = set(row) - want - optional
-        if unknown:
-            raise ConfigError(f"{where}: unknown key(s) {sorted(unknown)}")
-        missing = want - set(row)
-        if missing:
-            raise ConfigError(f"{where}: missing key(s) {sorted(missing)}")
-
-        slow = _coerce(row.get("slow_speed", False), bool, f"{where}.slow_speed")
-        if slow:
-            raise ConfigError(f"{where}.slow_speed: retired 2026-10-09 - no RFID tag affects the speed; "
-                              f"a junction that must not be passed at HIGH lies outside the marker "
-                              f"high zone (high_zone.outer_code/inner_code)")
-        side = _coerce(row["branch"], str, f"{where}.branch")
-        if side not in ("left", "right"):
-            raise ConfigError(f"{where}.branch: expected 'left' or 'right', got {side!r}")
-
-        tags = {key: _tag(row[key], width, f"{where}.{key}", ignore_tags)
-                for key in ("entry_tag", "exit_tag")}
-        if tags["entry_tag"] == tags["exit_tag"]:
-            raise ConfigError(f"{where}: entry_tag and exit_tag are both {tags['entry_tag']} - "
-                              f"the same read cannot both set and clear the latch")
-        for key, tag in tags.items():
-            if tag in seen:
-                raise ConfigError(f"{where}.{key}: tag {tag} is already used by {seen[tag]} - "
-                                  f"one tag cannot mean two things")
-            seen[tag] = f"{where}.{key}"
-        out.append({"entry_tag": tags["entry_tag"], "exit_tag": tags["exit_tag"],
-                    "branch": side, "slow_speed": slow})
-    return out
 
 
 def _bounded(row, key, where, lo, hi, lo_open=True):
@@ -215,103 +116,8 @@ def _uturn_approach(row, where, vehicle):
     return out, rate, limit
 
 
-def _read_tags(rows, vehicle, branch_tags):
-    """tags -> {tag: normalised row}. Every rule a tag can carry, one row each."""
-    if not isinstance(rows, list):
-        raise ConfigError("tags: expected a list")
-    width = 2 * vehicle.RFID_TAG_LEN
-    ignored = {t.upper() for t in vehicle.RFID_IGNORE_TAGS}
-    out, labels = {}, {}
-    for i, row in enumerate(rows):
-        where = f"tags[{i}]"
-        if not isinstance(row, dict):
-            raise ConfigError(f"{where}: expected an object")
-        action = row.get("action")
-        if action == "speed_toggle":
-            raise ConfigError(f"{where}: speed_toggle is retired (2026-10-08): a missed read "
-                              f"carried HIGH into a corner. Speed is the MLS marker pair: "
-                              f"high_zone.outer_code/inner_code")
-        if action in ("zone_inner", "zone_outer"):
-            raise ConfigError(f"{where}: RFID zone tags are retired (2026-10-09): RFID decides "
-                              f"where to stop, the MLS marker codes decide speed. Lay an "
-                              f"outer/inner marker pair and set high_zone.outer_code/inner_code")
-        if action not in ACTIONS:
-            raise ConfigError(f"{where}.action: expected one of {list(ACTIONS)}, got {action!r}")
-        allowed = _COMMON | _KEYS[action] | _OPTIONAL[action]
-        unknown = set(row) - allowed
-        if unknown:
-            raise ConfigError(f"{where}: unknown key(s) {sorted(unknown)} for a {action} row")
-        missing = (_COMMON | _KEYS[action]) - set(row)
-        if missing:
-            raise ConfigError(f"{where}: missing key(s) {sorted(missing)} for a {action} row")
-
-        tag = _tag(row["tag"], width, f"{where}.tag", ignored)
-        where = f"tags[{i}] ({tag})"
-        if tag in out:
-            raise ConfigError(f"{where}: tag {tag} is listed twice - one tag cannot mean two things")
-        if tag in branch_tags:
-            raise ConfigError(f"{where}: tag {tag} is also a branch_latch tag - "
-                              f"one tag cannot mean two things")
-        rec = {"tag": tag, "action": action,
-               "ignore_s": _bounded(row, "ignore_s", where, 0.0, 30.0, lo_open=False),
-               "label": ""}
-        if "label" in row:
-            rec["label"] = _coerce(row["label"], str, f"{where}.label").strip()
-
-        if action == "stop":
-            rec["stop_distance_m"] = _bounded(row, "stop_distance_m", where, 0.0, 5.0)
-            role = row["role"]
-            if role not in ROLES:
-                raise ConfigError(f"{where}.role: expected one of {list(ROLES)}, got {role!r}")
-            rec["role"] = role
-            if not rec["label"]:
-                raise ConfigError(f"{where}.label: a stop needs a name the operator recognises")
-            if rec["label"] in labels:
-                raise ConfigError(f"{where}.label: {rec['label']!r} is already {labels[rec['label']]}")
-            labels[rec["label"]] = tag
-        else:  # u_turn
-            if row["direction"] not in ("cw", "ccw"):
-                raise ConfigError(f"{where}.direction must be cw or ccw")
-            rec["direction"] = row["direction"]
-            # NORMAL -> approach_mps over decel_m within the drives' deceleration. The
-            # tag belongs in a NORMAL area; arriving HIGH, the rate is capped at runtime
-            # and the slowdown takes longer than decel_m.
-            approach, rate, decel = _uturn_approach(row, where, vehicle)
-            rec.update(approach)
-            if rate > decel:
-                raise ConfigError(f"{where}.decel_m: slowing from {vehicle.AUTO_RPM:.0f} r/min to "
-                                  f"{rec['approach_mps']:g} m/s in {rec['decel_m']:g} m needs {rate:.0f} "
-                                  f"r/min/s, beyond drivers.ramp.auto.decel {decel:.0f}")
-        out[tag] = rec
-    return out
-
-
-def _check_table(tags, vehicle, fastest_rpm):
-    """Rules that span rows: one home, stops the drives can make from the fastest speed."""
-    homes = [r for r in tags.values() if r["action"] == "stop" and r["role"] == "home"]
-    if len(homes) > 1:
-        raise ConfigError(f"tags: {len(homes)} home stops ({', '.join(r['tag'] for r in homes)}); "
-                          f"a run ends at exactly one place")
-    dests = [r for r in tags.values() if r["action"] == "stop" and r["role"] == "destination"]
-    if dests and not homes:
-        raise ConfigError("tags: destination stops need a home stop - the run starts and ends there")
-
-    # A measured stop from the fastest speed the mission can reach (HIGH when it has a
-    # high zone: a stop tag read during a late exit) must be within what the drives
-    # decelerate at: beyond it, 6084h clips the profile and the vehicle stops past the mark.
-    for r in tags.values():
-        if r["action"] != "stop":
-            continue
-        rate, decel = _decel_needed(vehicle, fastest_rpm, r["stop_distance_m"])
-        if rate > decel:
-            raise ConfigError(f"tags ({r['tag']}): stopping from {fastest_rpm:.0f} r/min in "
-                              f"{r['stop_distance_m']:g} m needs {rate:.0f} r/min/s, beyond "
-                              f"drivers.ramp.auto.decel {decel:.0f}; commission a longer stop_distance_m")
-    return homes[0] if homes else None
-
-
-_MISSION_KEYS = ("mission_name", "branch_default", "branch_latch", "high_zone", "tags")
-_OPTIONAL_MISSION_KEYS = ("marker_run", "guided", "max_tag_gap_m")
+_MISSION_KEYS = ("mission_name", "branch_default", "high_zone")
+_OPTIONAL_MISSION_KEYS = ("marker_run", "guided")
 _MARKER_RUN_KEYS = {"uturn_code", "home_code", "direction", "approach_mps", "decel_m", "max_approach_m",
                     "stop_distance_m", "label"}
 _MARKER_RUN_OPTIONAL = {"home_arm_m"}
@@ -408,7 +214,7 @@ def _read_high_zone(raw, vehicle):
     keys = {"pair_spacing_m", "outer_code", "inner_code"}
     if not isinstance(raw, dict) or set(raw) != keys:
         raise ConfigError(f"high_zone: expected null or exactly {sorted(keys)} (v2.2, 2026-10-09: "
-                          f"the zone pair is two MLS marker codes, not RFID tags)")
+                          f"the zone pair is two MLS marker codes)")
     laid = list(vehicle.MLS_MARKER_CODES)
     codes = {}
     for key in ("outer_code", "inner_code"):
@@ -432,8 +238,10 @@ def _parse_mission(doc, vehicle):
         raise ConfigError("mission must be a JSON object")
     v1 = sorted(set(doc) & set(_V1_KEYS))
     if v1:
-        raise ConfigError(f"mission: {v1} are the retired v1 route schema (2026-10-08); "
-                          f"write the site's tag reference as the 'tags' table")
+        raise ConfigError(f"mission: {v1} are the retired v1 route schema (2026-10-08)")
+    gone = sorted(set(doc) & set(_RFID_KEYS))
+    if gone:
+        raise ConfigError(f"mission: {gone} removed with RFID (schema v3, 2026-12-16); delete the key(s)")
     unknown = set(doc) - set(_MISSION_KEYS) - set(_OPTIONAL_MISSION_KEYS)
     if unknown:
         raise ConfigError(f"mission: unknown key(s) {sorted(unknown)}")
@@ -446,15 +254,8 @@ def _parse_mission(doc, vehicle):
     if default not in ("straight", "left", "right"):
         raise ConfigError(f"branch_default ({default!r}) must be straight, left or right")
     out["BRANCH_DEFAULT"] = default
-    out["BRANCH_LATCH"] = _read_branch_latch(doc["branch_latch"], vehicle.RFID_TAG_LEN,
-                                             {t.upper() for t in vehicle.RFID_IGNORE_TAGS})
-    branch_tags = {r[k] for r in out["BRANCH_LATCH"] for k in ("entry_tag", "exit_tag")}
-    out["TAGS"] = _read_tags(doc["tags"], vehicle, branch_tags)
     out["HIGH_ZONE"] = _read_high_zone(doc["high_zone"], vehicle)
     fastest = vehicle.AUTO_HIGH_RPM if out["HIGH_ZONE"] else vehicle.AUTO_RPM
-    out["HOME"] = _check_table(out["TAGS"], vehicle, float(fastest))
-    out["DESTINATIONS"] = [r["label"] for r in out["TAGS"].values()
-                           if r["action"] == "stop" and r["role"] == "destination"]
     out["MARKER_RUN"] = _read_marker_run(doc.get("marker_run"), vehicle, float(fastest))
     if out["MARKER_RUN"] is not None:
         mr, z = out["MARKER_RUN"], out["HIGH_ZONE"]
@@ -462,32 +263,12 @@ def _parse_mission(doc, vehicle):
         if shared:
             raise ConfigError(f"marker_run with a high_zone on code(s) {sorted(shared)}: the speed zone's "
                               f"codes and the marker run's would mean two things")
-        if out["TAGS"] or out["BRANCH_LATCH"]:
-            raise ConfigError("marker_run with RFID tag or branch rows: a marker run has no RFID; "
-                              "two triggers for one U-turn or home stop would race")
-    # Missed-tag backstop (unified plan WP-A7): the most wheel travel between two reads of a
-    # tag in this table before the run holds (rfid_overdue). Absent/null = off, so a mission
-    # written before the key stays valid until the site's tag spacing is measured.
-    gap = doc.get("max_tag_gap_m")
-    if gap is not None:
-        if not out["TAGS"]:
-            raise ConfigError("max_tag_gap_m on a mission without tag rows: there is no tag to miss")
-        gap = _bounded(doc, "max_tag_gap_m", "mission", 0.0, 500.0)
-    out["MAX_TAG_GAP_M"] = gap
     out["GUIDED"] = _read_guided(doc.get("guided"), vehicle)
     if out["GUIDED"] is not None:
-        if out["BRANCH_LATCH"]:
-            raise ConfigError("guided with branch_latch rows: the engineer gives the branch orders; "
-                              "RFID orders as well would race")
         if out["GUIDED"]["uturn"] is not None and out.get("MARKER_RUN") is not None:
             raise ConfigError("guided.uturn with a marker_run: the marker run's U-turn is the strip's; "
                               "use one or the other")
     return out
-
-
-def destinations(m):
-    """The destination labels of a parsed mission (or None), in table order."""
-    return list(m["DESTINATIONS"]) if m else []
 
 
 _BRANCH_NOTE = {"left": "always branch left", "right": "always branch right",
@@ -497,8 +278,6 @@ _BRANCH_NOTE = {"left": "always branch left", "right": "always branch right",
 def summary(m):
     """The mission picker's note for a parsed mission: its branch rule and its speed rule."""
     branch = _BRANCH_NOTE[m["BRANCH_DEFAULT"]]
-    if m["BRANCH_LATCH"]:
-        branch += f" (+{len(m['BRANCH_LATCH'])} tag orders)"
     z = m["HIGH_ZONE"]
     parts = [branch, f"HIGH zones (markers {z['outer']}→{z['inner']})" if z else "normal speed"]
     if m.get("GUIDED") is not None:
@@ -508,8 +287,6 @@ def summary(m):
             parts[1] += f", HIGH zones by toggle (markers {z['outer']}→{z['inner']})"
     if m["MARKER_RUN"] is not None:
         parts.append("marker run")
-    elif m["DESTINATIONS"]:
-        parts.append(f"{len(m['DESTINATIONS'])} destinations")
     return " · ".join(parts)
 
 
@@ -520,7 +297,7 @@ def list_missions(directory=None):
         names = {f[:-5] for f in os.listdir(d) if f.endswith(".json")}
     except OSError:
         names = set()
-    # Site missions (schema site-3) are not tag-table jobs: listed by list_site_missions().
+    # Site missions are not tape jobs: listed by list_site_missions().
     names -= set(list_site_missions(d))
     return sorted(names | {"empty"})
 
@@ -528,9 +305,7 @@ def list_missions(directory=None):
 EMPTY = {
     "mission_name": "empty",
     "branch_default": "straight",
-    "branch_latch": [],
     "high_zone": None,
-    "tags": [],
 }
 
 
@@ -559,7 +334,7 @@ def load(name, vehicle=None, directory=None):
         doc = _read_doc(name, directory, have=lambda: list_missions(directory))
     if is_site(doc):
         raise MissionError(f"{name!r} is a site mission (tracked plan 3): it runs on tape-graph "
-                           f"localization, not as an RFID tag-table job")
+                           f"localization, not as a tape job")
     return _named(parse(doc, vehicle), name)
 
 

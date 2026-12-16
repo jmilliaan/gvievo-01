@@ -27,13 +27,6 @@ build/
 install/
 log/
 
-# Vendor UHF reader SDK: keep the API, sources and guides, not C# build output or
-# zips of folders that are committed unpacked (fix plan 001 A5).
-tools/uhf-even/**/bin/
-tools/uhf-even/**/obj/
-tools/uhf-even/**/*.zip
-tools/uhf-even/Sample/python/uhf/uhf_sample_Code/
-
 # Agent instruction files are per-developer, not source.
 AGENTS.md
 CLAUDE.md

@@ -128,36 +128,6 @@ timing.loop_period_s
     register arrive on drive TPDO1/TPDO2 (amr_base.canopen), so the loop carries no
     blocking telemetry poll.
 
-rfid.*  (Chafon CF821, UHF EPC Gen2, TCP 2022)
-    CF821 protocol captured from this unit on 2026-10-08 and CRC-verified; the
-    framing and command codes are in agv_core/drivers/rfid.py. The reader streams tags on
-    its own because its WorkMode is "active" - nothing we send starts it. The
-    driver only ever QUERIES the reader (device info, parameters, heartbeat);
-    reader settings are changed with the vendor tool, never from this code.
-
-    tag_len is how many trailing EPC bytes form the tag id. Our tags carry a
-    4-byte EPC and the route tables use the last 2 ("0020").
-
-    ignore_tags discards ids before they become encounters. It used to hold
-    "3130", an artifact of fixed-length framing chewing the device-info reply;
-    length + CRC framing cannot produce it, so the list is normally empty.
-
-rfid.heartbeat_s / heartbeat_timeout_s
-    heartbeat_s > 0 sends the 0x0050 "online" query that often. Once the reader
-    has answered one on a connection, a gap longer than heartbeat_timeout_s
-    drops and reconnects the link - that is how a reader wedged behind a live
-    TCP stack becomes rfid_comms_lost. A reader that never answers is reported
-    once and not asked again. Ships 0 (off) until a bench run confirms the query
-    does not interrupt active-mode streaming.
-
-rfid.expect_work_mode / expect_region / expect_power_dbm
-    What the reader is SUPPOSED to be configured as. The driver reads the real
-    values (0x0072) on every connect and raises a warning event per mismatch -
-    a swapped or factory-reset unit shows up on the dashboard. Never a stop.
-    work mode 0 answer / 1 active / 2 trigger; region 0 custom / 1 US / 2 Korea /
-    3 EU / 4 Japan / 5 Malaysia / 6 EU3 / 7-8 China. The unit shipped on US
-    (902.75-927.25 MHz); Indonesia permits 920-923 MHz, which needs region 0.
-
 timing.driver_timeout_s
     How long a drive's feedback may be missing before it is declared silent and
     the vehicle is stopped. This is HARDWARE health and has nothing to do with
@@ -279,7 +249,7 @@ dio.call_alarm_on_s / call_alarm_off_s
 timing.auto_start_delay_s
     The pre-move warning (2026-10-08): every move that follows an operator's
     Start under AUTO - a run from Home, a station departure, a resume after an
-    E-stop or an RFID hold - first powers the drives and sounds the ALARM horn
+    E-stop or a hold - first powers the drives and sounds the ALARM horn
     for at least this long, then switches to the movement horn and moves. Tape
     (LineState ARMED) and trackless (RunState.premove) alike. A Reset, a
     selector move or a lapsed prerequisite during it cancels the start.
@@ -506,8 +476,7 @@ _SCHEMA = {
         "corner_lead_s":       ("CORNER_LEAD_S", float),
         # Tracked speeds (2026-10-08, tracked-speed-plan-1): auto_rpm is NORMAL, the
         # default and the corner speed; HIGH = auto_rpm x auto_high_ratio, granted only
-        # inside an MLS marker zone (mission high_zone, amr_line.speed_zone; RFID only
-        # stops, 2026-10-09). AUTO_HIGH_RPM is derived.
+        # inside an MLS marker zone (mission high_zone, amr_line.speed_zone). AUTO_HIGH_RPM is derived.
         # k_ratio/kd are the NORMAL (corner) gains, high_k_ratio/high_kd the HIGH
         # (straight) gains; the follower interpolates between them on its own speed.
         "auto_high_ratio":     ("AUTO_HIGH_RATIO", float),
@@ -520,10 +489,8 @@ _SCHEMA = {
         "high_ramp_s":         ("HIGH_RAMP_S", float),
         "curve_guard_kappa":   ("CURVE_GUARD_KAPPA", float),
         "curve_guard_e_mm":    ("CURVE_GUARD_E_MM", float),
-        # The RFID speed toggle tags and their lockout moved to the mission's tag
-        # table (2026-10-08, agv_core.mission v2), and the toggle itself became the
-        # mission's high zone (v2.1), cued by MLS markers since v2.2 (2026-10-09).
-        # gain_blend_s went with the slow zone's gains.
+        # The speed toggle is the mission's high zone, cued by MLS markers (v2.2,
+        # 2026-10-09). gain_blend_s went with the slow zone's gains.
         "ramp_accel_rpm_s":    ("RAMP_ACCEL_RPM_S", float),
         "ramp_jerk_rpm_s2":    ("RAMP_JERK_RPM_S2", float),
         "sensor_max_mm":       ("SENSOR_MAX_MM", float),
@@ -550,24 +517,6 @@ _SCHEMA = {
     },
     "drivers": {
         # "ramp" is a nested dict; handled separately in _read_ramp().
-    },
-    "rfid": {
-        "enabled":            ("RFID_ENABLED", bool),
-        "ip":                 ("RFID_IP", str),
-        "port":               ("RFID_PORT", int),
-        "interface":          ("RFID_INTERFACE", str),
-        "tag_len":            ("RFID_TAG_LEN", int),
-        "ignore_tags":        ("RFID_IGNORE_TAGS", list),
-        "recv_timeout_s":     ("RFID_RECV_TIMEOUT_S", float),
-        "silent_warn_s":      ("RFID_SILENT_WARN_S", float),  # no reader since 2026-10-25 (lean D82)
-        "reconnect_period_s": ("RFID_RECONNECT_PERIOD_S", float),
-        "tag_hold_s":         ("RFID_TAG_HOLD_S", float),  # no reader since 2026-10-25 (lean D82)
-        "tag_clear_s":        ("RFID_TAG_CLEAR_S", float),
-        "heartbeat_s":        ("RFID_HEARTBEAT_S", float),
-        "heartbeat_timeout_s": ("RFID_HEARTBEAT_TIMEOUT_S", float),
-        "expect_work_mode":   ("RFID_EXPECT_WORK_MODE", int),
-        "expect_region":      ("RFID_EXPECT_REGION", int),
-        "expect_power_dbm":   ("RFID_EXPECT_POWER_DBM", int),
     },
     "dio": {
         "enabled":            ("DIO_ENABLED", bool),
@@ -1068,7 +1017,7 @@ def _derive(ns):
     # Wheel rad/s per motor r/min (before any invert flag): 2*pi/60 through the gearhead.
     ns["WHEEL_RAD_S_PER_MOTOR_RPM"] = 2.0 * math.pi / 60.0 / ns["GEAR_RATIO"]  # 3.49066e-3
     ns["MAX_SPEED_MPS"] = ns["MOTOR_MAX_RPM"] * ns["MPS_PER_RPM"]  # 1.2566 m/s
-    # HIGH follows NORMAL (the junction slow zone and the RFID toggle are retired).
+    # HIGH follows NORMAL (the junction slow zone and the speed toggle tags are retired).
     ns["AUTO_HIGH_RPM"] = ns["AUTO_RPM"] * ns["AUTO_HIGH_RATIO"]
     ns["AUTO_PLUS_RPM"] = ns["AUTO_RPM"] * ns["AUTO_PLUS_RATIO"]
 
@@ -1344,8 +1293,6 @@ def _validate(ns):
           "pendant.enabled is true while dio.enabled is false - the pendant is "
           "read from the DI image, so its buttons would never respond")
 
-    check(0 < g("RFID_TAG_CLEAR_S") <= 5, "rfid.tag_clear_s must be in (0, 5] seconds")
-
     # -- tracked AUTO speeds (2026-10-08): NORMAL = auto_rpm (0.50 m/s), HIGH = NORMAL x
     # auto_high_ratio (agv-01 1.79 -> 2850 r/min, 0.90 m/s since 2026-11-17) inside an MLS
     # marker zone only. Raising either is a speed-cap change: README status table, and the
@@ -1427,35 +1374,6 @@ def _validate(ns):
     check(g("AUTO_START_DELAY_S") < g("PREMOVE_TIMEOUT_S") <= 30.0,
           f"timing.premove_timeout_s ({g('PREMOVE_TIMEOUT_S')} s) must exceed "
           f"auto_start_delay_s ({g('AUTO_START_DELAY_S')} s) and be at most 30 s")
-
-    # -- rfid -------------------------------------------------------------
-    check(1 <= g("RFID_PORT") <= 65535, "rfid.port must be in 1..65535")
-    # The tag id is the LAST tag_len bytes of the EPC; an EPC is at most 12 bytes
-    # here (96-bit), and our tags carry 4.
-    check(1 <= g("RFID_TAG_LEN") <= 12, "rfid.tag_len must be in 1..12 bytes")
-    for t in g("RFID_IGNORE_TAGS"):
-        try:
-            bytes.fromhex(t)
-        except ValueError:
-            check(False, f"rfid.ignore_tags: {t!r} is not hex")
-        check(len(t) == 2 * g("RFID_TAG_LEN"),
-              f"rfid.ignore_tags: {t!r} must be {2 * g('RFID_TAG_LEN')} hex "
-              f"chars to match tag_len")
-    check(g("RFID_RECV_TIMEOUT_S") > 0, "rfid.recv_timeout_s must be > 0")
-    check(g("RFID_HEARTBEAT_S") >= 0, "rfid.heartbeat_s must be >= 0 (0 = off)")
-    # The timeout has to cover at least one period, or a healthy reader answering
-    # on time is dropped as dead.
-    check(g("RFID_HEARTBEAT_TIMEOUT_S") > g("RFID_HEARTBEAT_S"),
-          "rfid.heartbeat_timeout_s must exceed heartbeat_s")
-    check(g("RFID_EXPECT_WORK_MODE") in (0, 1, 2),
-          "rfid.expect_work_mode must be 0 (answer), 1 (active) or 2 (trigger)")
-    check(0 <= g("RFID_EXPECT_REGION") <= 8, "rfid.expect_region must be in 0..8")
-    check(0 <= g("RFID_EXPECT_POWER_DBM") <= 30, "rfid.expect_power_dbm must be in 0..30 dBm")
-    check(g("RFID_SILENT_WARN_S") > g("RFID_RECV_TIMEOUT_S"),
-          "rfid.silent_warn_s must exceed recv_timeout_s")
-    check(g("RFID_RECONNECT_PERIOD_S") > 0,
-          "rfid.reconnect_period_s must be > 0")
-    check(g("RFID_TAG_HOLD_S") > 0, "rfid.tag_hold_s must be > 0")
     return ns
 
 
