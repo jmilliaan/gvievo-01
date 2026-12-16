@@ -292,8 +292,10 @@ def test_config_profile():
     # runs (2026-10-23); thresholds provisional until P0.
     # 2026-10-25 (operator): station limit loosened 0.025 -> 0.05 m (2 sigma = the whole +-10 cm) to
     # cut `position` holds; a stop's own error now comes on top, accepted.
-    check("tape localization teaches site-103 C-MRU and its station limit fits +-10 cm",
-          config.TAPE_LOC_ENABLED is True and config.TAPE_LOC_SITE_MISSION == "site-103"
+    # 2026-12-10 (owner): the shared site-103 mission, cut to AGV-1's own groups (MRU, BTU).
+    check("tape localization runs site-103-shared-agv1 (MRU, BTU) and its station limit fits +-10 cm",
+          config.TAPE_LOC_ENABLED is True and config.TAPE_LOC_SITE_MISSION == "site-103-shared-agv1"
+          and list(config.TAPE_LOC_SITE_GROUPS) == ["MRU", "BTU"]
           and 2 * config.TAPE_LOC_SIGMA_STATION_M <= 0.10
           and config.TAPE_LOC_AMCL_PARAMS in ("default", "lean"),
           f"{config.TAPE_LOC_ENABLED} {config.TAPE_LOC_SITE_MISSION} {config.TAPE_LOC_SIGMA_STATION_M}")

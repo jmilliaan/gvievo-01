@@ -105,9 +105,8 @@ def test_suite_pins_the_reference_profile():
     check("every amr_ws test directory's conftest.py pins it", not loose, loose)
     with open(os.path.join(ROOT, "profiles", "agv-02.json")) as fh:
         two = json.load(fh)
-    # Taught on rev-boiacca-map-01 and live by the owner's word on 2026-11-24 (site-103-agv2,
-    # hand-called trips); station calls stay off until the station side is set up for it.
-    check("agv-02 is not a station vehicle yet (station off)", not two["station"]["enabled"])
+    # Station calls on since 25ea8b9 (2026-11-24): contract v1.6 live, joint tests T1-T6 passed.
+    check("agv-02 is a station vehicle (station on)", two["station"]["enabled"] is True)
 
 
 # The wiring source of truth (documentation/electrical/01-schematic/io-mapping.md, read only:

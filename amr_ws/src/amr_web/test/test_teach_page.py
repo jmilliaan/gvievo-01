@@ -52,7 +52,9 @@ def test_the_site_lists_carry_machines_points_and_roles(tmp_path, monkeypatch):
     site = client.get("/api/line/site").get_json()
     assert site["machines"]["MRU"] == ["MRU1", "MRU2", "MRU3", "MRU4"] and site["trip_calls"] == 1
     assert site["stations"][0] == site["home"] == "HOME-N2" and site["live"] is False
-    assert site["points"] == ["UT-MRU1", "UT-MRU2", "UT-MRU3", "UT-MRU4"]  # UT-MRU4 since 2026-11-11
+    # UT-MRU4 since 2026-11-11. 2026-12-10: the shared site-103 mission keeps every U-turn point
+    # (teaching is on the shared graph), so AGV-2's STU points are listed too.
+    assert site["points"][:4] == ["UT-MRU1", "UT-MRU2", "UT-MRU3", "UT-MRU4"]
     page = client.get("/teach").data
     assert b'id="tc-role"' in page and b'data-act="mark_role"' in page
 
@@ -84,7 +86,8 @@ def test_the_site_mission_is_offered_as_a_job_only_when_live(tmp_path, monkeypat
     assert config.TAPE_LOC_SITE_MISSION not in client.get("/api/line/missions").get_json()["missions"]
     monkeypatch.setattr(config, "TAPE_LOC_LIVE", True)
     data = client.get("/api/line/missions").get_json()
-    assert config.TAPE_LOC_SITE_MISSION in data["missions"] and "Run → Calls" in data["notes"]["site-103"]
+    site_note = data["notes"][config.TAPE_LOC_SITE_MISSION]
+    assert config.TAPE_LOC_SITE_MISSION in data["missions"] and "Run → Calls" in site_note
 
 
 def test_high_speed_areas_are_drawn_by_the_engineer_on_the_teaching_map(tmp_path):

@@ -25,11 +25,12 @@ def test_only_the_field_resumes_by_itself():
 def test_the_catalogue_agrees_with_the_policy():
     """clears_by == 'auto' exactly for the causes that resume by themselves. `pending` is the
     executor's few-hundred-ms classification of a wheel-feedback loss (it becomes a safety
-    hold or a FAULT, never a resume), so its 'wait a moment' row stays auto."""
+    hold or a FAULT, never a resume), so its 'wait a moment' row stays auto. `traffic` (contract
+    v1.6 section 13) resumes on the station's grant, not by this policy, so its row is auto too."""
     from agv_core import alarms
 
     for cause, code in alarms.HOLD_CODES.items():
-        if cause == "pending":
+        if cause in ("pending", "traffic"):
             continue
         auto = alarms.get(code).clears_by == "auto"
         assert auto == (cause in hp.AUTO_CAUSES), (cause, code)
