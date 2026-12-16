@@ -206,7 +206,7 @@ def test_a_stale_gyro_falls_back_to_the_encoder_gate():
 
 
 def test_unsigned_travel_is_wrap_safe_and_uses_pi_d():
-    """D32: job, tag_table and the U-turn take wheel travel from one helper."""
+    """D32: job and the U-turn take wheel travel from one helper."""
     import math
 
     from agv_core import config

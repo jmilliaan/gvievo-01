@@ -38,8 +38,7 @@ from tf2_ros import Buffer
 from amr_base import scanner_health, wire
 from amr_base.gating import LEASE_COMMISSIONING, LEASE_LINE, LEASE_MANUAL
 from amr_base.lean_node import LeanNode
-from amr_base.qos import EVENT_STREAM as RFID_QOS
-from amr_base.qos import LATCHED, RELIABLE_1
+from amr_base.qos import EVENT_STREAM, LATCHED, RELIABLE_1
 from amr_base.wire import LINE_NAMES, LOC_NAMES, MAPPING_NAMES, MODE_NAMES, MUX_NAMES, OP_NAMES, RUN_NAMES
 from amr_interfaces.msg import (
     ControlLease,
@@ -55,7 +54,6 @@ from amr_interfaces.msg import (
     ModeState,
     MuxState,
     PanelState,
-    StationDetection,
     SurveyMoveState,
     WheelStates,
 )
@@ -74,8 +72,7 @@ from amr_web.ipc import read_ipc_temp  # noqa: F401 - re-exported: its home was 
 
 SCAN_PERIOD_S = 0.1  # live-view scan projection rate cap (the page redraws at 5 Hz)
 MAP_ODOM_FRESH_S = 2.0  # newest map->odom stamp older than this: no layer is localising
-RFID_RECENT = 8  # tag passes the pages show
-# = rfid_node ENCOUNTERS: every pass is a message, none may be dropped behind a newer one.
+MARKERS_RECENT = 8  # marker reads the pages show
 
 
 IPC_TEMP_PERIOD_S = 5.0  # sysfs is cheap, but a CPU temperature moves over tens of seconds
@@ -120,17 +117,6 @@ def _wheel_radius_m() -> float | None:
 
 
 WHEEL_RADIUS_M = _wheel_radius_m()
-
-
-def rfid_enabled() -> bool:
-    """The profile's rfid.enabled (owner 2026-11-16: false on both units). A dev box without
-    a profile keeps the RFID strip, as before."""
-    try:
-        from agv_core import config  # noqa: PLC0415 - needs AGV_PROFILE, absent on a dev box
-
-        return bool(config.RFID_ENABLED)
-    except Exception:  # noqa: BLE001
-        return True
 
 
 def _cfg(name: str, default):
@@ -238,17 +224,13 @@ class RosAdapter(LeanNode):
         self._line_t = 0.0
         self._track: dict | None = None
         self._track_t = 0.0
-        # RFID (2026-10-02): the link from the 2 Hz heartbeat, and the last few tag passes.
-        self._rfid: dict | None = None
-        self._rfid_t = 0.0
         self._wheels: dict | None = None
         self._wheels_t = 0.0
-        self._rfid_tags: collections.deque = collections.deque(maxlen=RFID_RECENT)
         # MLS markers (mls-marker-plan 6.1): the 1 Hz status and the last few markers read.
         self._marker: dict | None = None
         self._marker_t = 0.0
         self._marker_gen: int | None = None
-        self._marker_reads: collections.deque = collections.deque(maxlen=RFID_RECENT)
+        self._marker_reads: collections.deque = collections.deque(maxlen=MARKERS_RECENT)
         self._sensor_max_mm = _sensor_max_mm()
         self._ipc_temp: dict | None = None
         self._ipc_temp_t = -1e9
@@ -285,12 +267,9 @@ class RosAdapter(LeanNode):
         self.create_subscription(
             WheelStates, "/wheel_states_ui", self._on_wheels, qos_profile_sensor_data, callback_group=g
         )
-        # RFID tag passes and the reader link, in every mode (rfid_node, base layer): display only.
-        # Not at all when the profile has the reader off (2026-11-16): the pages hide the strip.
-        if rfid_enabled():
-            self.create_subscription(StationDetection, "/amr/rfid", self._on_rfid, RFID_QOS, callback_group=g)
-        # MLS marker codes (drive_node, mls-marker-plan): every marker is a message, like RFID.
-        self.create_subscription(MarkerEvent, "/amr/line_marker", self._on_marker, RFID_QOS, callback_group=g)
+        # MLS marker codes (drive_node, mls-marker-plan): every marker is a message.
+        self.create_subscription(MarkerEvent, "/amr/line_marker", self._on_marker, EVENT_STREAM,
+                                 callback_group=g)
         self._manual = self.create_publisher(ManualCommand, "/amr/manual_command", RELIABLE_1)
         # diagnostics (unified plan §7): owner-published snapshots and a bounded event ring
         self._diag: dict[str, dict] = {}
@@ -315,7 +294,7 @@ class RosAdapter(LeanNode):
         try:
             from amr_interfaces.msg import DeviceHealth  # noqa: PLC0415
 
-            self.create_subscription(DeviceHealth, "/amr/device_health", self._on_health, RFID_QOS,
+            self.create_subscription(DeviceHealth, "/amr/device_health", self._on_health, EVENT_STREAM,
                                      callback_group=g)
         except ImportError:
             self.get_logger().warn("no DeviceHealth (amr_interfaces not rebuilt): no device health rows")
@@ -714,28 +693,6 @@ class RosAdapter(LeanNode):
         with self._lock:
             self._wheels, self._wheels_t = d, self._now()
 
-    def _on_rfid(self, m: StationDetection) -> None:
-        now = self._now()
-        with self._lock:
-            if m.heartbeat:
-                self._rfid = {
-                    "comms_ok": bool(m.comms_ok),
-                    "seq": int(m.encounter_seq),
-                    "generation": int(m.generation),
-                    "rx_age_s": float(m.rx_age_s),
-                    "tag_age_s": float(m.tag_age_s),
-                    "rssi_dbm": float(m.rssi_dbm) if m.channel >= 0 else None,
-                    "channel": int(m.channel) if m.channel >= 0 else None,
-                    "reader": str(m.reader),
-                    "config_mismatch": [str(x) for x in m.config_mismatch],
-                }
-                self._rfid_t = now
-            elif m.rfid_tag:
-                self._rfid_tags.appendleft(
-                    {"tag": m.rfid_tag, "seq": int(m.encounter_seq), "t": now, "wall": time.time(),
-                     "rssi_dbm": float(m.rssi_dbm) if m.channel >= 0 else None}
-                )
-
     def _on_marker(self, m: MarkerEvent) -> None:
         now = self._now()
         with self._lock:
@@ -761,12 +718,6 @@ class RosAdapter(LeanNode):
         """Caller holds the lock. Link None until the first message; markers newest first."""
         link = dict(self._marker, age_s=now - self._marker_t) if self._marker else None
         return {"link": link, "events": [dict(e, age_s=now - e["t"]) for e in self._marker_reads]}
-
-    def _rfid_state(self, now: float) -> dict:
-        """Caller holds the lock. Link None until a heartbeat; tags newest first."""
-        link = dict(self._rfid, age_s=now - self._rfid_t) if self._rfid else None
-        tags = [dict(t, age_s=now - t["t"]) for t in self._rfid_tags]
-        return {"link": link, "tags": tags}
 
     def _ipc(self, now: float) -> dict | None:
         """CPU temperature and throttle counters (WP-P11), re-read at most every
@@ -961,7 +912,6 @@ class RosAdapter(LeanNode):
                                       and now - self._link_home[1] <= LINK_HOME_FRESH_S else None),
                 "loc_map": localization_map(self._mode, self._line, now - self._line_t),
                 "line_track": dict(self._track, age_s=now - self._track_t) if self._track else None,
-                "rfid": self._rfid_state(now),
                 "markers": self._marker_state(now),
                 "wheels": dict(self._wheels, age_s=now - self._wheels_t) if self._wheels else None,
                 "ipc_temp": self._ipc(now),
@@ -1054,8 +1004,8 @@ class RosAdapter(LeanNode):
     def line_clear(self) -> tuple[bool, str]:
         return self._trigger("line_clear")
 
-    def line_mission(self, name: str, destination: str = "") -> tuple[bool, str]:
-        r = self._call("line_mission", SelectMission.Request(name=name, destination=destination),
+    def line_mission(self, name: str) -> tuple[bool, str]:
+        r = self._call("line_mission", SelectMission.Request(name=name),
                        timeout=LINE_MISSION_TIMEOUT_S)
         if r is None:
             return False, "line layer unavailable (enter LINE mode first)"

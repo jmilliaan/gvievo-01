@@ -21,8 +21,7 @@ Existence comes from the profile (configured()): a device the profile does not f
 ABSENT, never LOST (2026-11-16: rear.source "none", station.enabled false). A fitted device
 not seen yet is ABSENT for BOOT_GRACE_S after its owner started, then LOST.
 
-No RFID device and no BMS (decisions 23 and 16). IO_ISLAND_LOST is the DIO alone: the RFID
-reader that shared the cable is not used any more. station_link is not in any group: it runs
+No BMS (decision 16). IO_ISLAND_LOST is the DIO alone. station_link is not in any group: it runs
 over Wi-Fi, not the shared cable.
 """
 
@@ -452,7 +451,7 @@ class Group:
 GROUPS = (
     Group("CAN_BUS_LOST", ("drive_left", "drive_right", "mls_track"), absorbs=("can_bus", "mls_gyro")),
     Group("MLS_OFFLINE", ("mls_track", "mls_gyro")),
-    Group("IO_ISLAND_LOST", ("dio",)),  # DIO only since decision 23 (no RFID on the cable)
+    Group("IO_ISLAND_LOST", ("dio",)),
 )
 
 

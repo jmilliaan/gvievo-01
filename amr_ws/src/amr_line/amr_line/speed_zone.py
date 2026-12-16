@@ -1,8 +1,7 @@
 """Tracked speed decision: NORMAL by default, HIGH only inside a marker high zone.
 
-tracked-speed-plan-1 section 3/4 (2026-10-08); the cue moved from RFID tags to MLS
-marker codes on 2026-10-09 (operator: RFID decides where to stop, the markers decide
-speed). Pure: no ROS, no clock, no I/O. Distances are WHEEL travel handed in by the
+tracked-speed-plan-1 section 3/4 (2026-10-08); cued by MLS marker codes since
+2026-10-09. Pure: no ROS, no clock, no I/O. Distances are WHEEL travel handed in by the
 job (encoder counts), never commanded speed.
 
 SpeedZone - the high-zone state machine. Every straight end carries a marker pair,
@@ -33,8 +32,7 @@ station stop (2026-10-08: a station on a straight goes on at the speed it arrive
 at), and only while nothing else touched the zone in between: any drop or zone
 marker forgets the kept HIGH. Home is not parked: a run from Home starts NORMAL.
 
-Two pass rules, kept from the RFID read zones (harmless for a marker, which is
-reported once per pass):
+Two pass rules (harmless for a marker, which is reported once per pass):
   - same pass: a zone code read again within arm_m of wheel travel since it was
     last seen is the same marker - ignored.
   - exit pair: an outer read within arm_m after an inner is a straight being LEFT

@@ -24,7 +24,6 @@ def rolling(monkeypatch):
 
 def start(plant):
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.integrate = False
     w.start()
     return w, plant
@@ -84,7 +83,6 @@ def test_off_in_the_profile_is_the_kink_pivot(monkeypatch):
 
 def test_the_tape_end_near_the_centre_is_still_the_end():
     w = World(missions.load("c-mru-guided"))
-    w.comms = False
     w.start()
     w.drive(2.0)
     w.drive(2.0, sensor=NO_TAPE)

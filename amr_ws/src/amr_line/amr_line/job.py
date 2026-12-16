@@ -56,10 +56,6 @@ for a physical Start once its cause is gone, then the pre-move warning.
               wheel travel driven blind (blind_m)
   prereq      any other prerequisite (panel stale, lease, drive report, field
               state unknown) failed for prereq_grace_s while running
-  rfid        the RFID stream broke while driving (link down, reconnect,
-              buffer overrun) on a mission with tags: a station or the U-turn
-              may have been driven past. Needs a physical Start once the link
-              is back; during a U-turn it is a FAULT like any other hold
   markers     a marker run (mission marker_run) lost its MLS marker stream, or marker
               events, while driving: the home stop may have been driven past. Needs a
               physical Start once the stream is back (2026-10-18)
@@ -118,7 +114,7 @@ import math
 from agv_core import canmon, config
 
 from amr_base import hold_policy, wire
-from amr_line import marker_reader, order, tag_table
+from amr_line import marker_reader, order
 
 # LineState.msg, and not free to change - see the module docstring.
 IDLE, ARMED, RUNNING, HOLD, DONE, FAULT = 0, 1, 2, 3, 4, 5
@@ -128,8 +124,8 @@ STATE_NAMES = wire.LINE_NAMES
 # Which holds clear themselves is amr_base.hold_policy.AUTO_CAUSES, shared with the
 # executor: only the protective field (owner decision 2026-10-25, unified plan WP-A2).
 # Holds that keep HIGH for the resume (2026-10-09): the protective field (a
-# person stepped in) and the RFID link (no RFID event may change the speed).
-_PARK_CAUSES = ("field", "rfid")
+# person stepped in).
+_PARK_CAUSES = ("field",)
 # An "estop" hold parks HIGH too, and decides at the resume (2026-10-23, operator:
 # a protective stop must not reset HIGH). A protective trip removes torque through the
 # FX3, and the drive report can arrive before /output_paths shows the field: the tick then
@@ -189,7 +185,7 @@ def auto_resume_estop_refusal(value) -> str:
                 "resumes only on a physical Start; set it false")
     return ""
 # Holds a drive-link FAULT relabels (WP-A4): their own story stops mattering once the drives
-# need a power cycle. Station, RFID, marker, position and payload holds keep theirs: a Start
+# need a power cycle. Station, marker, position and payload holds keep theirs: a Start
 # from them meets the fault in the pre-move check anyway.
 _DRIVE_FAULT_OVERRIDES = ("field", "estop", "chain", "panel", "drives", "track", "rate", "sensor", "prereq")
 # Kink pivot (see _kink_begin): ticks without tape before a corner is called (a one-tick
@@ -251,7 +247,6 @@ class Inputs:
 
     # mission engine (2026-10-02). Defaults keep plain line following, and every
     # caller that predates the engine, unchanged.
-    rfid: dict | None = None         # agv_core.drivers.rfid snapshot(encounters=True)
     counts: tuple | None = None      # (left, right) 6064h from /wheel_states, driver terms
     counts_per_rev: float = 0.0      # /wheel_states counts_per_wheel_rev; 0 = unknown
     wheels_still: bool = False       # both wheels below the stillness threshold, fresh
@@ -300,16 +295,11 @@ class FollowJob:
         # The mission the next run uses (agv_core.mission.load output), or None for
         # plain line following. Set only while IDLE - see set_mission().
         self.mission = None
-        # The job's destination (a mission DESTINATIONS label), or None. Cleared
-        # when a run ends at Home, so one PB press cannot repeat a finished job.
-        self.destination = None
         self.result = ""            # how the last run ended at Home, for the operator
         # The guided page's speed toggle (2026-10-24): kept across runs, NORMAL again at every
         # mission load and node start. Each fresh TapeRun takes it over (_new_tape).
         self.high_select = False
         self.tape = None
-        # Last tag and the travel since it: survives runs and mission changes.
-        self.odometer = tag_table.TagOdometer()
         # Marker codes read by the MLS: counted and logged in every state; this tick's new
         # ones go to the speed zone while RUNNING, and are dropped in any other state.
         self.markers = marker_reader.MarkerReader()
@@ -414,7 +404,7 @@ class FollowJob:
             order_id = self.order.order_id if self._order_active() else ""
             return SiteRun(self.site, self.trip, self.trip_route, self._site_cfg["params"],
                            zones=self.zones if self.calling else None, order_id=order_id)
-        t = TapeRun(self.mission, self.destination)
+        t = TapeRun(self.mission)
         if t.high_select is not None:
             t.high_select = self.high_select
         return t
@@ -642,44 +632,35 @@ class FollowJob:
         if self._order_active():
             self._order_abort(why)
 
-    def set_mission(self, mission, destination=None):
-        """Choose the job for the next run: mission and, when the mission has
-        destination stops, the destination. Refused unless IDLE or DONE: a run's
-        latches and destination belong to the job it started with."""
-        out = self._set_mission(mission, destination)
+    def set_mission(self, mission):
+        """Choose the job for the next run. Refused unless IDLE or DONE: a run's latches
+        belong to the job it started with."""
+        out = self._set_mission(mission)
         if self.calling and out[0]:
             self._settle.restart(self._now)     # it can make the site mission the job again
         return out
 
-    def _set_mission(self, mission, destination):
+    def _set_mission(self, mission):
         if self.state not in (IDLE, DONE):
             return False, f"cannot change the job while {STATE_NAMES[self.state]}: clear first"
         if mission is not None and str(mission.get("SCHEMA", "")).startswith("site"):
             return self._set_site(mission)
         self.site = self.calls = None
-        destination = (destination or "").strip() or None
-        dests = mission["DESTINATIONS"] if mission else []
-        if destination is not None and destination not in dests:
-            have = ", ".join(dests) if dests else "none in this mission"
-            return False, f"destination {destination!r} is not a stop of this mission ({have})"
         self.mission = mission
-        self.destination = destination
         self.result = ""
         self.high_select = False
         self.tape = self._new_tape()
         name = mission["MISSION_NAME"] if mission else "none"
         if not mission or name == "empty":
-            rows = (mission or {}).get("TAGS", {}).values()
-            turns = sorted(r["tag"] for r in rows if r["action"] == "u_turn")
-            return True, "plain line following" + (f" (U-turn tags {', '.join(turns)})" if turns else "")
-        return True, f"mission {name}" + (f", destination {destination}" if destination else "")
+            return True, "plain line following"
+        return True, f"mission {name}"
 
     def _set_site(self, site):
         if self._site_cfg is None:
             return False, (f"{site['MISSION_NAME']} drives trips only with tape_loc.live: true "
                            f"(the position engine is off - it shadows)")
         from amr_line import trip as tripmod  # noqa: PLC0415
-        self.mission, self.destination, self.result = None, None, ""
+        self.mission, self.result = None, ""
         self.site = site
         self.calls = tripmod.CallQueue(site)
         self.high_select = False
@@ -688,21 +669,15 @@ class FollowJob:
                       f"({site['TRIP_CALLS']} a trip), Start at {site['HOME']}")
 
     def at_home(self):
-        """(at_home, why_not). (False, "") for a mission without a Home stop. A site mission
-        answers with the trip's own predicate (_site_at_home, what a Start checks)."""
+        """(at_home, why_not). (False, "") without a site mission: a tape mission has no Home
+        stop. A site mission answers with the trip's own predicate (_site_at_home, what a Start
+        checks)."""
         if self.site is not None:
             return self._site_at_home(self._loc)
-        home = self.mission["HOME"] if self.mission else None
-        if home is None:
-            return False, ""
-        return self.odometer.at(home["tag"], tag_table.home_window_m(home))
+        return False, ""
 
-    def _rfid_check(self, i: Inputs):
-        """The mission's position sources: the RFID link, and a marker run's MLS markers."""
-        if self.tape is not None and self.tape.needs_link and not (i.rfid or {}).get("comms_ok", False):
-            return "RFID link down (the mission needs its tags)"
-        if self.tape is not None and self.tape.needs_link and (i.rfid or {}).get("work_mode_mismatch"):
-            return "RFID reader not in active mode: it pushes no tags (check its configuration)"
+    def _source_check(self, i: Inputs):
+        """The mission's position source: a marker run's MLS markers."""
         if self.tape is not None and self.tape.needs_markers and not (i.markers or {}).get("ok", False):
             return "MLS markers down (the run's U-turn and home stop are markers)"
         return ""
@@ -711,23 +686,16 @@ class FollowJob:
         """What a Start from IDLE/DONE needs beyond the vehicle prerequisites.
 
         A run may start anywhere on the line (operator, 2026-10-09: demo runs of the speed
-        zones, stopped by a person). Away from Home the leg is unknown, so the U-turn
-        rule still applies as written: a destination not reached before the U-turn is
-        reported missed and not served from the return leg, and the run ends at Home.
+        zones, stopped by a person).
         """
         why = canmon.supply_refusal(i.supply_v, config.MON_BUS_V_TRIP_LOW)
         if why:
             return why
-        rfid = self._rfid_check(i)
-        if rfid:
-            return rfid
+        src = self._source_check(i)
+        if src:
+            return src
         if self.site is not None:
             return self._trip_check(i)
-        m = self.mission
-        if m is None or m["HOME"] is None:
-            return ""
-        if m["DESTINATIONS"] and self.destination is None:
-            return "no destination selected"
         return ""
 
     def _home_confirm_needed(self):
@@ -800,7 +768,7 @@ class FollowJob:
         self._resume_at = None
         self.state = RUNNING
         self.reason = "running"
-        self.tape.depart(i.now, i.rfid)
+        self.tape.depart(i.now)
         if self.tape.fault:
             return self._tape_fault()
         return 0.0, 0.0
@@ -845,17 +813,17 @@ class FollowJob:
         pm = self._premove
         kind = pm["kind"]
         if kind != "start":
-            # Held state carries on as in HOLD: tags still delivered once, never acted on.
-            tags = self.tape.scan(i.now, i.rfid, False, self.f)
-            self.tape.link_lost = self.tape.marker_lost = None
+            # Held state carries on as in HOLD: the engine ticks, nothing is acted on.
+            self.tape.scan(i.now, False, self.f)
+            self.tape.marker_lost = None
             if self.tape.fault:
                 self._premove = None
                 return self._tape_fault()
-            self.tape.steer(i.sensor, tags, self.f.followed_mm)
+            self.tape.steer(i.sensor, self.f.followed_mm)
             if self.hold_cause == "station" or self.hold_cause in _PARKS_HIGH:
                 self.tape.parked(self.step_m)
         pre = self._prerequisite(i, torque=False) or (
-            self._job_check(i) if kind == "start" else self._rfid_check(i))
+            self._job_check(i) if kind == "start" else self._source_check(i))
         if self.calling and kind == "station" and not pre:
             pre = self._start_lock_text(self._start_interlock(i))
         if i.field_clear is False or (self.calling and kind == "start" and i.rear_clear is False):
@@ -917,7 +885,7 @@ class FollowJob:
             self.hold_cause = ""
             if self._order_active():
                 self.order.left(tag)
-            self.tape.depart(i.now, i.rfid, resumed_tag=tag)
+            self.tape.depart(i.now, resumed_tag=tag)
             if self.tape.fault:
                 return self._tape_fault()
             self.reason = f"departed {where}"
@@ -1207,8 +1175,8 @@ class FollowJob:
         return "prereq" if rest else i.track_cause
 
     def _resume_speed(self, cause):
-        """The speed a hold resumes at: HIGH as arrived after a parking hold (field, RFID
-        link, an "estop" that was the field reported late), NORMAL after a real E-stop or a
+        """The speed a hold resumes at: HIGH as arrived after a parking hold (field, an
+        "estop" that was the field reported late), NORMAL after a real E-stop or a
         safety-circuit (`chain`) stop."""
         if cause in _PARK_CAUSES or (cause == "estop" and self._estop_was_field):
             self.tape.resume_high()
@@ -1281,9 +1249,8 @@ class FollowJob:
         self._hold_since = None
         self._hold_note = ""  # kept in the waiting reason of a hold for a person
         self._estop_was_field = False
-        # A station stop parked HIGH (TapeRun._begin_stop); a protective-field or
-        # RFID-link hold parks it (operator, 2026-10-09: back to HIGH after it, and no RFID
-        # event changes the speed), and so does an "estop" hold until the resume knows
+        # A station stop parked HIGH (TapeRun._begin_stop); a protective-field hold parks
+        # it (operator, 2026-10-09: back to HIGH after it), and so does an "estop" hold until the resume knows
         # whether it was the field (see _PARKS_HIGH); any other hold forgets it. Warning
         # fields never reach here: the mux scales the command and HIGH carries on
         # through them.
@@ -1316,8 +1283,6 @@ class FollowJob:
     # -- the tick ----------------------------------------------------------
     def tick(self, i: Inputs):
         """Returns (left_rpm, right_rpm). Zero unless actually following."""
-        # Every state, MANUAL jogs included: this is how "at Home" is proven.
-        self.odometer.update(i.now, i.rfid, i.counts, i.counts_per_rev)
         self._i = i
         self._loc = i.loc
         self._markers_tick(i.markers)
@@ -1444,24 +1409,15 @@ class FollowJob:
                 return 0.0, 0.0
 
         if self.state == HOLD:
-            # Tags read while held are still delivered exactly once - a branch or
-            # slow-zone exit passed during a hold must still clear its latch - but
-            # they cannot start a stop or a U-turn (TapeRun.scan, driving=False).
-            self.tape.held_auto = self.hold_cause in self._auto_causes()
+            # The engine ticks held too, but cannot start a stop or a U-turn (driving=False).
             if hasattr(self.tape, "locate"):
                 # Held too, a trip reads the locator as it is now: after I am at its LOST latch is gone.
                 self.tape.locate(i.loc, 0.0)
-            tags = self.tape.scan(i.now, i.rfid, False, self.f)
-            # Held for a person, the vehicle is still: a link that dropped and came back cost
-            # no tags. A link still down is caught again on the first tick driving. Held for
-            # the field it may still be braking: a lost link then may have cost a tag (WP-A9).
-            if self.tape.held_auto and self.tape.link_lost and self.tape.missed_while_held is None:
-                self.tape.missed_while_held = "a tag (the RFID link dropped)"
-            self.tape.held_auto = False
-            self.tape.link_lost = self.tape.marker_lost = None
+            self.tape.scan(i.now, False, self.f)
+            self.tape.marker_lost = None
             if self.tape.fault:
                 return self._tape_fault()
-            self.tape.steer(i.sensor, tags, self.f.followed_mm)
+            self.tape.steer(i.sensor, self.f.followed_mm)
             if self.hold_cause == "station" or self.hold_cause in _PARKS_HIGH:
                 self.tape.parked(self.step_m)
             return self._hold_tick(i, pre)
@@ -1515,9 +1471,9 @@ class FollowJob:
             return self._station_tick(i, pre)
 
         if self.hold_cause not in self._auto_causes():
-            # estop (by default), rfid and authority: a physical Start, not a timer.
+            # estop (by default), markers and authority: a physical Start, not a timer.
             # The drives are in standby here, so torque comes with the Start.
-            pre = self._prerequisite(i, torque=False) or self._rfid_check(i)
+            pre = self._prerequisite(i, torque=False) or self._source_check(i)
             if not pre and self.hold_cause in ("off_tape", "manual") and not self._tape_seen(i):
                 pre = "the tape is not under the sensor"
             if i.emergency:
@@ -1535,13 +1491,6 @@ class FollowJob:
                            + (f"; {extra}" if extra else ""))
             return 0.0, 0.0
 
-        if self.tape is not None and self.tape.missed_while_held:
-            # Never resume by itself past a stop or U-turn read while braking (WP-A9): the
-            # operator checks where the vehicle is. It is never applied as a stop either.
-            passed, self.tape.missed_while_held = self.tape.missed_while_held, None
-            self._hold("rfid", f"passed {passed} while held; check the position, then press Start")
-            self._hold_note = f"passed {passed} while held: check the position"
-            return 0.0, 0.0
         if pre:
             self._auto_since = None
             self.reason = f"held ({self.hold_cause}): {pre}"
@@ -1659,7 +1608,7 @@ class FollowJob:
         parked, so torque is not asked for until the Start.
         """
         where = (self.tape.stop or {}).get("where", "station")
-        pre = self._prerequisite(i, torque=False) or self._rfid_check(i)
+        pre = self._prerequisite(i, torque=False) or self._source_check(i)
         lock = self._start_interlock(i) if self.calling else ""
         if i.start_edge and not pre and not lock:
             z = self._zone_block(i, ask_at=(self.tape.stop or {}).get("tag"))
@@ -1678,7 +1627,7 @@ class FollowJob:
         return 0.0, 0.0
 
     def _arrive_home(self):
-        """The run is over. The destination is spent: the next run is a new job."""
+        """The run is over: the next run is a new job."""
         self.result = self.tape.result()
         if self.trip is not None:
             # The trolleys come off at HOME by hand: the next trip waits for that confirmation.
@@ -1698,7 +1647,6 @@ class FollowJob:
         self.reason = f"at {where}: {self.result}"
         if self._home_confirm_needed():
             self.reason += " - unhitch the trolleys, then press START"
-        self.destination = None
         self.f.hard_stop()
         self.tape.events.append(("warn" if "MISSED" in self.result or "NOT" in self.result else "info",
                                  f"run ended at {where}: {self.result}"))
@@ -1764,7 +1712,7 @@ class FollowJob:
         self._hold_note = "put it back on the tape (MANUAL if needed), then AUTO and Start"
         return 0.0, 0.0
 
-    def _uturn_tick(self, i: Inputs, tags):
+    def _uturn_tick(self, i: Inputs):
         """Slow to the creep, stop the moment the tape is gone, pivot until the tape
         is back and centred (encoders gate the angle), settle, resume."""
         from agv_core import config as vehicle  # noqa: PLC0415
@@ -1793,7 +1741,7 @@ class FollowJob:
                 return self._uturn_fault(why)
             return 0.0, 0.0
         if t.uturn is None:
-            choice, _high = t.steer(i.sensor, tags, self.f.followed_mm)
+            choice, _high = t.steer(i.sensor, self.f.followed_mm)
             approach = req["phase"] == "approach"
             creep = req["approach_mps"] * vehicle.RPM_PER_MPS
             if approach and req["decel_rpm_s"] is None:
@@ -1987,13 +1935,13 @@ class FollowJob:
         return left, right
 
     def _run(self, i: Inputs):
-        """One engine tick: mission tags, branch order, speed zone, stops, U-turn."""
+        """One engine tick: branch order, speed zone, stops, U-turn."""
         t = self.tape
         if self.calling and hasattr(t, "trolley"):
             t.trolley = self._pivot_trolley(i)  # SiteRun's pivot guard
         driving = self.kink is None     # a kink pivot starts no stop and no U-turn
         t.locate(i.loc, (self.diag or {}).get("v_base", 0.0))
-        tags = t.scan(i.now, i.rfid, driving, self.f)
+        t.scan(i.now, driving, self.f)
         if t.fault:
             return self._tape_fault()
         if t.hold_req is not None:
@@ -2002,22 +1950,17 @@ class FollowJob:
             t.hold_req = None
             self._hold(cause, f"{why}; press Start to re-check")
             return 0.0, 0.0
-        if t.link_lost:
-            # Immediate, not debounced: the node already allows the heartbeat
-            # rfid_fresh_s, and every metre driven blind is a tag not read.
-            self._hold("rfid", t.link_lost + "; press Start once the link is back")
-            return 0.0, 0.0
         t.markers(self._marker_new, self.markers_ok, driving, self.f)
         if t.fault:
             return self._tape_fault()
         if t.marker_lost:
-            # Like the RFID link: every metre driven blind is a marker not read.
+            # Immediate, not debounced: every metre driven blind is a marker not read.
             self._hold("markers", t.marker_lost + "; press Start once the markers are back")
             return 0.0, 0.0
         if self.kink is not None:
             return self._kink_tick(i)
         if t.uturn_req is not None:
-            return self._uturn_tick(i, tags)
+            return self._uturn_tick(i)
         if self._sensor_silent(i):
             # A silent sensor is a comms fault, not the end of the tape: the engine would call
             # it "sensor_lost" and end the run DONE, wherever it stopped (WP-A3, MLS-1).
@@ -2025,7 +1968,7 @@ class FollowJob:
             self._hold("sensor", f"line sensor (MLS) silent ({age}); press Start once it is back")
             return 0.0, 0.0
         self._speed_inputs(i)
-        choice, high = t.steer(i.sensor, tags, self.f.followed_mm)
+        choice, high = t.steer(i.sensor, self.f.followed_mm)
         stopping = t.stop is not None
         cruise_rpm, urgent_rate = t.cruise_rpm, t.urgent_rate
         if self.corner.active:
@@ -2232,7 +2175,7 @@ class FollowJob:
         # The supply (WP-P7) too: a physical Start is refused at or below bus_v_trip_low, so an order
         # must be refused up front, not accepted and then cancelled in its warning (2026-11-16).
         if self._prerequisite(dataclasses.replace(i, panel_valid=True, panel_auto=True),
-                              torque=False) or self._rfid_check(i) or canmon.supply_refusal(
+                              torque=False) or self._source_check(i) or canmon.supply_refusal(
                                   i.supply_v, config.MON_BUS_V_TRIP_LOW):
             out.append(order.PREREQUISITE)
         if self.trip is not None or self.calls.pending:
@@ -2534,7 +2477,7 @@ class FollowJob:
             "mission": t.name if (self.mission or self.site) and t.name != "empty" else
             (self.site["MISSION_NAME"] if self.site else ""),
             "station": (t.stop or {}).get("where", ""),
-            "next_station": self.destination or "",
+            "next_station": "",
             "branch_intent": t.branch.ladder.intent(),
             "slow_zone": False,   # junction slow zones retired 2026-10-09 (slow_speed); the field stays
             "high_speed": bool(t.high),
@@ -2543,10 +2486,7 @@ class FollowJob:
             "speed_select": t.speed_select,
             "speed_reason": t.speed.reason,
             "uturn_phase": (u.get("phase") or "") if u.get("active") else "",
-            "last_tag": (t.last_encounter or {}).get("tag") or "",
-            "last_tag_action": (t.last_encounter or {}).get("action") or "",
             "stop_where": (t.stop or {}).get("where", ""),
-            "destination": self.destination or "",
             "at_home": at_home,
             "home_detail": why,
             "job_result": self.result,

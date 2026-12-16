@@ -1,8 +1,7 @@
 """Cooperative device-owner locks (unified plan §9.2).
 
 Nothing in the OS stops two processes owning can0 (socketcan admits any
-number of openers), the DIO island (Modbus TCP accepts a second client) or the
-RFID reader (it serves a second TCP client and pushes tags to both).
+number of openers) or the DIO island (Modbus TCP accepts a second client).
 The owners agree instead: whoever will talk to a device takes its lock FIRST,
 before opening a socket or arming anything, and holds it for its whole life.
 
@@ -15,8 +14,8 @@ child spawned by an owner does not inherit and silently keep the lock. Locks
 release with the descriptor - on any exit, including SIGKILL - so nothing
 ever needs to "clean up" a stale lock file, and nobody may unlink one.
 
-Free of config, ROS and threads: the ROS owners (drive_node, panel_node,
-rfid_node) and the bench tools import it alike.
+Free of config, ROS and threads: the ROS owners (drive_node, panel_node)
+and the bench tools import it alike.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ import fcntl
 import os
 
 DEFAULT_DIR = "/run/lock/amr"
-RESOURCES = ("can", "dio", "rfid")
+RESOURCES = ("can", "dio")
 
 
 class OwnerBusy(RuntimeError):

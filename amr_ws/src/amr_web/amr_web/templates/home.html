@@ -124,7 +124,7 @@
   {# Live readings, big enough to read from the floor. The selector's mode in big text (2026-11-12):
      AUTO solid blue, MANUAL white with a dark border - red/yellow/green belong to the status tile.
      Mode (wide) and speed on one row, the line sensor full width under them with its strip beside
-     the value. The RFID tile is gone (RFID dropped, 2026-11-05); the marker reading is the engineer's. #}
+     the value. The marker reading is the engineer's. #}
   <div class="home-live">
     <div class="live mode-tile off" id="live-mode"><span>Mode</span><b>–</b><i>panel not read</i></div>
     <div class="live" id="live-speed"><span>Speed</span><b>–</b><i>no wheel feedback</i></div>
@@ -219,7 +219,7 @@ function liveTiles(st) {
        `${t.nlcp_label} · level ${t.track_level}/7${t.line_good ? '' : ' · weak'}`, t.line_good ? '' : 'warn');
 }
 
-// The job: in LINE the tape mission and destination with where it stands, in MAPPING the
+// The job: in LINE the tape mission with where it stands, in MAPPING the
 // survey. Display only, one small line in the status tile.
 function job(st) {
   const m = st.mode, ln = st.line;
@@ -228,7 +228,7 @@ function job(st) {
     if (!ln) sub = 'no line state yet';
     else if (!ln.mission) { what = 'Plain line following'; sub = 'no mission · set one on Run'; }
     else {
-      what = ln.destination ? `${ln.mission} → ${ln.destination}` : ln.mission;
+      what = ln.mission;
       const result = ln.job_result || '';
       sub = ln.stop_where ? `at ${ln.stop_where}`
         : result ? result

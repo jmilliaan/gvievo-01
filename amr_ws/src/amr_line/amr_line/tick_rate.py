@@ -9,7 +9,7 @@ _arrive_home), so both count as idle.
 An edge a tick must act on - a Start or Reset press, a station order or its cancel taken by
 _srv_order - goes back to 50 Hz and RESETS the fast timer, so the tick that acts on it comes one
 fast period after it: <= 20 ms. Nothing an edge sets is lost at 10 Hz meanwhile: the node latches
-the press, the job latches the order, the marker and RFID streams are queues. A tick that sees
+the press, the job latches the order, the marker stream is a queue. A tick that sees
 motion goes back to 50 Hz at once. Going idle waits IDLE_AFTER_S of quiet ticks, so the gap
 between two jogs or a refused order does not flap the rate.
 

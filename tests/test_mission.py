@@ -1,7 +1,7 @@
-"""Tape-mission validation (agv_core/mission.py, schema v2 2026-10-08: the tag table).
+"""Tape-mission validation (agv_core/mission.py, schema v3 2026-12-16: RFID removed).
 
 Every refusal below is a rule that would otherwise fail SILENTLY on the floor - a
-tag that never matches produces no error, only a vehicle driving past.
+key that is ignored produces no error, only a vehicle doing something else.
 """
 import copy
 import json
@@ -12,26 +12,14 @@ from helpers import check
 
 from agv_core import mission
 
-
-def stop(tag="0110", role="destination", label="MRU1", **over):
-    row = {"tag": tag, "action": "stop", "ignore_s": 4, "stop_distance_m": 0.5,
-           "role": role, "label": label}
-    row.update(over)
-    return row
-
-
-HOME = stop("0010", "home", "Home", ignore_s=2)
-UTURN = {"tag": "0030", "action": "u_turn", "ignore_s": 2, "direction": "cw",
-         "approach_mps": 0.1, "decel_m": 0.3, "max_approach_m": 2.0}
-# v2.2 (2026-10-09): the zone is a pair of MLS marker codes; RFID only stops.
+# v2.2 (2026-10-09): the zone is a pair of MLS marker codes.
 ZONE = {"pair_spacing_m": 0.5, "outer_code": 2, "inner_code": 1}
-OLD_ZONE_ROW = {"tag": "0040", "action": "zone_inner", "ignore_s": 1}
+TAPE_KEYS = {"MISSION_NAME", "BRANCH_DEFAULT", "HIGH_ZONE", "MARKER_RUN", "GUIDED"}
 
 
-def base(tags=(), **over):
+def base(**over):
     d = copy.deepcopy(mission.EMPTY)
     d["mission_name"] = "t"
-    d["tags"] = [copy.deepcopy(r) for r in tags]
     d.update(over)
     return d
 
@@ -47,21 +35,18 @@ def refused(name, doc, needle):
 def test_empty_and_listing():
     print("\nmission: the built-in empty mission")
     m = mission.parse(mission.EMPTY)
-    check("the built-in empty has nothing site-specific",
-          m["TAGS"] == {} and m["HOME"] is None and m["DESTINATIONS"] == []
-          and m["BRANCH_LATCH"] == [] and m["BRANCH_DEFAULT"] == "straight")
+    check("the built-in empty is a branch rule and nothing else",
+          set(m) == TAPE_KEYS and m["BRANCH_DEFAULT"] == "straight" and m["HIGH_ZONE"] is None
+          and m["MARKER_RUN"] is None and m["GUIDED"] is None, str(sorted(m)))
     m = mission.load("empty")
-    turns = {t: r["direction"] for t, r in m["TAGS"].items()}
-    check("missions/empty.json is plain line following with the U-turn tags only",
-          turns == {"0180": "cw", "0190": "ccw"} and m["HOME"] is None and m["HIGH_ZONE"] is None
-          and all(r["action"] == "u_turn" for r in m["TAGS"].values()), str(turns))
-    # 2026-10-08 (operator): always branch left - the site missions, not the built-in fallback.
-    check("both site missions branch left at every diverter and merge",
-          m["BRANCH_DEFAULT"] == "left" and mission.load("line-a")["BRANCH_DEFAULT"] == "left"
-          and m["BRANCH_LATCH"] == [] and mission.load("line-a")["BRANCH_LATCH"] == [])
+    # 2026-10-08 (operator): always branch left - the site's plain line following.
+    check("missions/empty.json is plain line following, always left, NORMAL",
+          m["BRANCH_DEFAULT"] == "left" and m["HIGH_ZONE"] is None and m["MARKER_RUN"] is None)
     tmp = tempfile.mkdtemp()
-    check("without the file, empty is the built-in one", mission.load("empty", directory=tmp)["TAGS"] == {})
+    check("without the file, empty is the built-in one",
+          mission.load("empty", directory=tmp)["BRANCH_DEFAULT"] == "straight")
     check("empty is always offered", "empty" in mission.list_missions())
+    check("line-a (RFID destinations) is gone", "line-a" not in mission.list_missions())
     with open(os.path.join(tmp, "a.json"), "w") as f:
         json.dump(base(mission_name="b"), f)
     try:
@@ -93,7 +78,7 @@ def test_empty_and_listing():
     try:
         mission.load("nope", directory=tmp)
     except mission.MissionError as e:
-        check("a missing tag-table mission lists what there is", "; have [" in str(e), str(e)[:80])
+        check("a missing tape mission lists what there is", "; have [" in str(e), str(e)[:80])
     try:
         mission.load_site("site-x", directory=tmp)
         check("a site mission whose name does not match its file is refused", False, "accepted")
@@ -105,93 +90,41 @@ def test_basic_missions():
     print("\nmission: the four basic jobs - plain line following, branch rule x speed rule")
     want = {"empty": ("left", False), "basic-right": ("right", False),
             "basic-high-left": ("left", True), "basic-high-right": ("right", True)}
-    plain = mission.load("empty")["TAGS"]
     for name, (branch, high) in want.items():
         m = mission.load(name)
         z = m["HIGH_ZONE"]
-        check(f"{name}: always {branch}, {'HIGH zones' if high else 'NORMAL'}, the U-turn tags only",
-              m["BRANCH_DEFAULT"] == branch and m["BRANCH_LATCH"] == [] and m["TAGS"] == plain
-              and m["HOME"] is None and m["DESTINATIONS"] == [] and m["MARKER_RUN"] is None
+        check(f"{name}: always {branch}, {'HIGH zones' if high else 'NORMAL'}",
+              m["BRANCH_DEFAULT"] == branch and m["MARKER_RUN"] is None
               and (z is not None and (z["outer"], z["inner"]) == (2, 1)) == high
               and (z is None) == (not high))
     check("the picker note says the branch and the speed rule",
           mission.summary(mission.load("empty")) == "always branch left · normal speed"
           and mission.summary(mission.load("basic-high-right"))
-          == "always branch right · HIGH zones (markers 2→1)"
-          and mission.summary(mission.load("line-a")).endswith("· 4 destinations"))
-
-
-def test_the_site_table_loads():
-    print("\nmission: missions/line-a.json, the site's RFID tag reference")
-    m = mission.load("line-a")
-    check("home is 0010", m["HOME"]["tag"] == "0010" and m["HOME"]["role"] == "home")
-    check("four destinations, in table order", m["DESTINATIONS"] == ["MRU1", "MRU2", "MRU3", "MRU4"])
-    check("trolley release stops every pass", m["TAGS"]["0020"]["role"] == "always")
-    check("U-turn 0180 is cw, 0190 ccw, both slowing to 0.1 m/s within 0.3 m",
-          m["TAGS"]["0180"]["direction"] == "cw" and m["TAGS"]["0190"]["direction"] == "ccw"
-          and all(m["TAGS"][t]["approach_mps"] == 0.1 and m["TAGS"][t]["decel_m"] == 0.3
-                  for t in ("0180", "0190")))
-    z = m["HIGH_ZONE"]
-    check("high zone: marker 2 outer -> marker 1 inner, no HIGH distance budget",
-          z["outer"] == 2 and z["inner"] == 1 and not any(r["action"].startswith("zone") for r in
-                                                          m["TAGS"].values())
-          and "high_for_m" not in z, str(z))
+          == "always branch right · HIGH zones (markers 2→1)")
+    check("every tape mission on disk loads", all(mission.load(n) for n in mission.list_missions()))
 
 
 def test_refusals():
     print("\nmission: refusals")
-    refused("a tag written as a number never matches the reader's hex text",
-            base([stop(tag=10)]), "hex")
-    refused("a tag of the wrong width is refused", base([stop(tag="010")]), "hex characters")
-    refused("a tag listed twice is refused", base([HOME, stop(tag="0010", label="X")]), "listed twice")
-    refused("a branch tag reused as a stop tag is refused",
-            base([HOME], branch_latch=[{"entry_tag": "0010", "exit_tag": "0011", "branch": "left"}]),
-            "branch_latch")
-    refused("an unknown action is refused", base([dict(UTURN, action="slow")]), "action")
-    refused("an unknown role is refused", base([stop(role="sometimes")]), "role")
-    refused("a key from another action is refused", base([dict(HOME, direction="cw")]), "unknown key")
-    refused("a missing key is refused",
-            base([{k: v for k, v in UTURN.items() if k != "max_approach_m"}]), "missing key")
-    refused("a stop distance past 5 m is refused", base([HOME, stop(stop_distance_m=9)]), "(0, 5]")
-    refused("a negative ignore window is refused", base([dict(UTURN, ignore_s=-1)]), "[0, 30]")
-    refused("a stop needs a label", base([stop(label=" ")]), "label")
-    refused("two stops with one label are refused",
-            base([HOME, stop(), stop(tag="0120")]), "already")
-    refused("two homes are refused", base([HOME, stop("0011", "home", "Home 2")]), "home stops")
-    refused("destinations without a home are refused", base([stop()]), "need a home")
-    refused("a U-turn direction other than cw/ccw is refused",
-            base([dict(UTURN, direction="left")]), "cw or ccw")
-    refused("a U-turn row without decel_m is refused",
-            base([{k: v for k, v in UTURN.items() if k != "decel_m"}]), "decel_m")
-    refused("a U-turn slowdown shorter than the drives can decelerate is refused",
-            base([dict(UTURN, decel_m=0.05)]), "decel_m")
-    refused("a U-turn approach faster than slow speed is refused",
-            base([dict(UTURN, approach_mps=5.0)]), "approach_mps")
-    refused("the retired speed toggle is refused with a pointer to the zone pair",
-            base([{"tag": "0040", "action": "speed_toggle", "ignore_s": 5, "ramp_s": 2.0}]), "outer_code")
-    refused("a junction slow zone is refused: no RFID tag affects the speed",
-            base([HOME], branch_latch=[{"entry_tag": "0050", "exit_tag": "0051", "branch": "left",
-                                        "slow_speed": True}]), "no RFID tag affects the speed")
-    refused("a stop shorter than the drives can decelerate is refused",
-            base([HOME, stop(stop_distance_m=0.01)]), "decel")
+    # 2026-12-16: RFID removed. A v2 tag-table key is refused by name, never ignored.
+    for key, value in (("tags", []), ("branch_latch", []), ("max_tag_gap_m", 5.0)):
+        refused(f"the retired RFID key {key} is refused by name", base(**{key: value}), "removed with RFID")
     refused("an unknown key is refused", base(extra=1), "unknown key")
+    refused("a missing key is refused", {"mission_name": "t", "branch_default": "left"}, "missing key")
+    refused("a branch default other than straight/left/right is refused", base(branch_default="up"),
+            "branch_default")
     refused("a v1 route document is refused by name, not half-loaded",
             base(route=[], route_guard={}), "retired v1")
-    m = mission.parse(base([HOME, stop(tag="0110"), dict(UTURN, tag="00a4")], high_zone=ZONE))
-    check("a lower-case tag loads, normalised to the panel's uppercase", "00A4" in m["TAGS"])
 
 
 def test_high_zone():
     print("\nmission: high zone (v2.2, MLS marker pair)")
-    m = mission.parse(base([HOME, stop(), UTURN], high_zone=ZONE))
+    m = mission.parse(base(high_zone=ZONE))
     z = m["HIGH_ZONE"]
     check("one shared outer and inner marker code", z["outer"] == 2 and z["inner"] == 1)
     check("there is no HIGH distance budget (2026-10-24): HIGH lasts until the exit pair",
           set(z) == {"inner", "outer", "spacing_m", "arm_m"}, str(sorted(z)))
     check("the entry window is the pair spacing plus the marker tolerance", abs(z["arm_m"] - 0.65) < 1e-9)
-    check("a zone needs no RFID row at all", mission.parse(base(high_zone=ZONE))["HIGH_ZONE"] is not None)
-    refused("an RFID zone tag is refused with a pointer to the marker pair",
-            base([OLD_ZONE_ROW], high_zone=ZONE), "MLS marker codes decide speed")
     refused("the v2.1 high_zone without marker codes is refused",
             base(high_zone={"pair_spacing_m": 0.5}), "outer_code")
     refused("a zone code not laid on the floor is refused",
@@ -203,10 +136,6 @@ def test_high_zone():
             base(high_zone=dict(ZONE, shortest_straight_m=10.0)), "removed 2026-10-24")
     refused("a pair spacing outside [0.3, 1.0] m is refused",
             base(high_zone=dict(ZONE, pair_spacing_m=0.1)), "pair_spacing_m")
-    refused("a stop the drives cannot make from HIGH is refused when the mission has a zone",
-            base([HOME, stop(stop_distance_m=0.1)], high_zone=ZONE), "decel")
-    refused("a U-turn creep faster than NORMAL is refused",
-            base([dict(UTURN, approach_mps=0.6)]), "approach_mps")
 
 
 def _site(**over):
@@ -243,7 +172,7 @@ def test_site_mission():
     check("C-MRU has one leg each way between J-ML and the tape end: row 2 joins at J-ML",
           "J-ML:merge>U-MRU" in legs and "U-MRU:pivot>J-ML" in legs, str(legs))
     check("J-ML southbound is an explicit LEFT", "J-ML:left>J-STEM" in legs)
-    check("a site mission is not a tag-table job, nor listed as one",
+    check("a site mission is not a tape-mission job, nor listed as one",
           "site-103" not in mission.list_missions() and "site-103-agv2" not in mission.list_missions()
           and mission.list_site_missions() == ["site-103", "site-103-agv2", "site-103-shared-agv1",
                                              "site-103-shared-agv2", "test-mru-straight"])
@@ -326,15 +255,14 @@ MARKER_RUN = {"uturn_code": 2, "home_code": 1, "direction": "cw", "approach_mps"
 
 
 def test_marker_run():
-    """marker_run (plan 3 section 7.5): no RFID; code 2 the U-turn, code 1 home."""
-    print("\nmission: marker_run, the straight in front of MRU without RFID")
+    """marker_run (plan 3 section 7.5): code 2 the U-turn, code 1 home."""
+    print("\nmission: marker_run, the straight in front of MRU")
     m = mission.load("mru-straight-markers")
-    check("the straight's marker run loads: U-turn on code 2 (cw), home on code 1, no tags",
+    check("the straight's marker run loads: U-turn on code 2 (cw), home on code 1",
           m["MARKER_RUN"]["uturn_code"] == 2 and m["MARKER_RUN"]["home_code"] == 1
-          and m["MARKER_RUN"]["direction"] == "cw" and m["TAGS"] == {})
+          and m["MARKER_RUN"]["direction"] == "cw")
     refused("a marker run with a high zone on its own codes is refused (the codes would mean two things)",
             base(marker_run=MARKER_RUN, high_zone=ZONE), "two things")
-    refused("a marker run with RFID tags is refused", base([HOME], marker_run=MARKER_RUN), "no RFID")
     refused("the same code for U-turn and home is refused",
             base(marker_run=dict(MARKER_RUN, home_code=2)), "must differ")
     refused("a marker run code not laid on the floor is refused",
@@ -360,14 +288,10 @@ def test_guided():
     check("c-mru-guided loads: code 3 for U-turn and home, armed after 40 m, 0.4 m/s",
           m["MARKER_RUN"]["uturn_code"] == m["MARKER_RUN"]["home_code"] == 3
           and m["MARKER_RUN"]["home_arm_m"] == 40.0 and m["GUIDED"]["cruise_mps"] == 0.4
-          and m["HIGH_ZONE"] == {"inner": 1, "outer": 2, "spacing_m": 0.5, "arm_m": 0.65}
-          and m["BRANCH_LATCH"] == [])
+          and m["HIGH_ZONE"] == {"inner": 1, "outer": 2, "spacing_m": 0.5, "arm_m": 0.65})
     check("a mission without the block is not guided", mission.load("mru-straight-markers")["GUIDED"] is None)
     refused("one shared code with home armed inside the U-turn strip's re-pass is refused",
             base(marker_run=dict(SHARED, home_arm_m=2.5)), "home_arm_m")
-    refused("guided with RFID branch rows is refused (two sources of orders)",
-            base([HOME], branch_latch=[{"entry_tag": "0050", "exit_tag": "0051", "branch": "left"}],
-                 guided={"cruise_mps": 0.3}), "race")
     # 2026-10-24: the guided page's speed toggle (NORMAL by default) lets the marker pair grant HIGH
     g = mission.parse(base(high_zone=ZONE, guided={"cruise_mps": 0.3}))
     check("guided with a high zone loads (HIGH only by the guided page's toggle)",
@@ -379,17 +303,6 @@ def test_guided():
             base(guided={"cruise_mps": 0.9}), "cruise_mps")
     refused("a guided block with an unknown key is refused",
             base(guided={"cruise_mps": 0.3, "high": True}), "exactly")
-
-
-def test_max_tag_gap():
-    """WP-A7: the missed-tag backstop is a mission key, off unless set."""
-    print("\nmission: max_tag_gap_m (missed-tag backstop)")
-    tags = [HOME, stop(), UTURN]
-    check("absent: the backstop is off", mission.parse(base(tags))["MAX_TAG_GAP_M"] is None)
-    check("set: it loads as metres", mission.parse(base(tags, max_tag_gap_m=12.5))["MAX_TAG_GAP_M"] == 12.5)
-    refused("zero is refused", base(tags, max_tag_gap_m=0), "max_tag_gap_m")
-    refused("a negative gap is refused", base(tags, max_tag_gap_m=-3), "max_tag_gap_m")
-    refused("a gap on a mission without tag rows is refused", base(max_tag_gap_m=5.0), "no tag to miss")
 
 
 def test_only_groups():
@@ -412,6 +325,5 @@ def test_only_groups():
         check("an unknown group is refused", "ROW3" in str(e), str(e)[:80])
 
 
-TESTS = [test_only_groups, test_empty_and_listing, test_basic_missions, test_the_site_table_loads, test_refusals,
-         test_high_zone, test_site_mission, test_site_mission_positions, test_marker_run, test_guided,
-         test_max_tag_gap]
+TESTS = [test_only_groups, test_empty_and_listing, test_basic_missions, test_refusals,
+         test_high_zone, test_site_mission, test_site_mission_positions, test_marker_run, test_guided]

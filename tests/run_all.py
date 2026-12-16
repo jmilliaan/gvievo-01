@@ -33,7 +33,6 @@ MODULES = [
     "test_verify_bus",
     "test_imu",
     "test_rpdo",
-    "test_rfid",
     "test_dio",
     "test_lidar",
     "test_panel",
@@ -183,7 +182,10 @@ MODULES = [
 # + 4 (2026-12-10, owner): test_config - panel.start_hold_s.
 # + 2 (2026-12-10, owner): test_canmon - the energy counter 409Dh and the power round.
 # + 4 (2026-12-16, owner): test_config - dio.call_lamp (the rotary lamp pulses with the stop call).
-EXPECTED_CHECKS = 1010
+# - 113 (2026-12-16, owner: RFID removed): test_rfid gone (82); test_mission schema v3, the tag
+#   table, line-a and max_tag_gap_m gone (116 -> 84, the three v2 keys refused by name); test_config
+#   +1 (a retired rfid section is refused).
+EXPECTED_CHECKS = 897
 
 
 # An exception on a helper thread only prints a traceback by default - the

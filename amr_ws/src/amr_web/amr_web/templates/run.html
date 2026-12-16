@@ -7,14 +7,14 @@
 <div id="follower" class="rail-extra">
   <div id="lt-state" class="tel-grid rows"></div>
   <p id="lt-reason" class="note"></p>
-  {% with rfid_big = true %}{% include "_line_track.html" %}{% endwith %}
+  {% include "_line_track.html" %}
 </div>
 {% endblock %}
 {% block body %}
 {# Run (2026-10-02; "Run tracked" until 2026-10-28): the magnetic-tape product. Calls merged in
    2026-10-29: one column that scrolls, the job on top and the calls under it.
-   - Job: pick a mission (or none for plain line following) and, for a mission with destination
-     stops, the destination (2026-10-08). Touch tiles since 2026-10-24.
+   - Job: pick a mission (or none for plain line following). Touch tiles since 2026-10-24.
+     (Destination stops went with RFID, 2026-12-16.)
    - Calls (tracked plan 4, 2026-10-24): machines call the AGV; trip_calls calls of one group form
      a trip, driven by position (amr_line.site_run) once the site mission is the job
      (tape_loc.live). The two confirmations are records, not sensors (site D10): "Released" lets
@@ -38,8 +38,6 @@
       </div>
       <h2>Mission <small id="lt-product">tape</small></h2>
       <div id="lt-mission" class="pick-grid"></div>
-      <h2>Destination <small id="lt-dest-note"></small></h2>
-      <div id="lt-dest" class="pick-grid small"></div>
       <div class="warn-box" id="lt-warn"><b>Motion starts only from the physical panel</b>: selector AUTO, then Start. At a stop, Start goes on after the start delay; a trip leaves HOME the same way.</div>
     </div>
     <div class="job-part" id="calls">
@@ -73,10 +71,10 @@
 {% block scripts %}<script src="/static/linetrack.js"></script>
 <script>
 
-let DESTS = {}, MERR = {}, NOTES = {}, MISSIONS = [];
-// The operator's pick; '' is "none" (plain line following) / "no destination".
+let MERR = {}, NOTES = {}, MISSIONS = [];
+// The operator's pick; '' is "none" (plain line following).
 // Seeded once from the layer's active job so a reload shows what is set.
-const pick = { mission: '', dest: '', seeded: false };
+const pick = { mission: '', seeded: false };
 let editable = false;
 
 function pickTile(value, name, note, on, bad) {
@@ -87,11 +85,7 @@ function pickTile(value, name, note, on, bad) {
 function render() {
   $('lt-mission').innerHTML = [pickTile('', 'none', `plain line following · ${NOTES.empty || ''}`, pick.mission === '')]
     .concat(MISSIONS.map(n => pickTile(n, n, MERR[n] || NOTES[n] || '', pick.mission === n, !!MERR[n]))).join('');
-  const list = DESTS[pick.mission] || [];
-  $('lt-dest').innerHTML = list.map(d => pickTile(d, d, '', pick.dest === d)).join('');
-  $('lt-dest').hidden = !list.length;
-  $('lt-dest-note').textContent = list.length ? (pick.dest ? '' : 'choose one') : 'none in this mission';
-  $('lt-pick').textContent = (pick.mission || 'none') + (pick.dest ? ` → ${pick.dest}` : '');
+  $('lt-pick').textContent = pick.mission || 'none';
 }
 
 // The rail when the follower fits there whole beside the log's minimum; otherwise the column
@@ -118,12 +112,10 @@ addEventListener('resize', placeFollower);
 async function loadMissions() {
   const { status, data } = await apiGet('/api/line/missions');
   if (status !== 200) { loaded.missions = true; return; }
-  DESTS = data.destinations || {};
   MERR = data.errors || {};
   NOTES = data.notes || {};
   MISSIONS = data.missions || [];
   if (pick.mission && !MISSIONS.includes(pick.mission)) pick.mission = '';
-  if (!(DESTS[pick.mission] || []).includes(pick.dest)) pick.dest = '';
   render();
   loaded.missions = true;
   scrollToCalls((lastState || {}).line);
@@ -133,18 +125,12 @@ loadMissions();
 $('lt-mission').onclick = e => {
   const b = e.target.closest('button.pick');
   if (!b || b.disabled) return;
-  if (pick.mission !== b.dataset.v) Object.assign(pick, { mission: b.dataset.v, dest: '' });
+  pick.mission = b.dataset.v;
   if (MERR[pick.mission]) log(`${pick.mission}: ${MERR[pick.mission]}`, 'bad');
   render();
 };
-$('lt-dest').onclick = e => {
-  const b = e.target.closest('button.pick');
-  if (!b || b.disabled) return;
-  pick.dest = b.dataset.v;
-  render();
-};
 
-$('btn-line-select').onclick = () => act('/api/line/mission', { name: pick.mission, destination: pick.dest });
+$('btn-line-select').onclick = () => act('/api/line/mission', { name: pick.mission });
 $('btn-line-clear').onclick = () => {
   if (tripUnderWay) {
     if (confirm('End the trip? The AGV must then be brought back to HOME.')) trip('end');
@@ -284,7 +270,7 @@ onState(st => {
   for (const id of ['btn-line-select', 'btn-line-clear']) $(id).disabled = !inLine || !ln;
   let dirty = false;
   if (ln && !pick.seeded) {  // the list may not be loaded yet: loadMissions() re-checks the pick
-    Object.assign(pick, { seeded: true, mission: ln.mission || '', dest: ln.destination || '' });
+    Object.assign(pick, { seeded: true, mission: ln.mission || '' });
     dirty = true;
   }
   if (!!(inLine && ln) !== editable) { editable = !editable; dirty = true; }
@@ -297,14 +283,12 @@ onState(st => {
     tiles('lt-state', [
       ['State', ln.state_name, ln.hold_cause ? `hold: ${ln.hold_cause}` : (ln.engine_state || '—'), LINE_LEVEL[ln.state_name] || ''],
       ['Mission', ln.mission || 'none', ln.mission ? 'tape mission' : 'plain line following', ''],
-      ['Job', ln.destination || '–', ln.stop_where ? `at ${ln.stop_where}` : (ln.job_result || '—'),
-        /MISSED|NOT/.test(ln.job_result || '') ? 'bad' : ''],
+      ['Job', ln.job_result || '–', ln.stop_where ? `at ${ln.stop_where}` : '—', ''],
       ['Home', ln.at_home ? 'YES' : 'NO', ln.at_home ? 'start position' : (ln.home_detail || '—'),
         ln.at_home ? 'ok' : (ln.home_detail ? 'warn' : '')],
       ['Speed', ln.speed_tier === 'plus' ? 'NORMAL+' : (ln.high_speed ? 'HIGH' : 'NORMAL'), `${num(ln.v_mps, 2)} m/s · ${ln.speed_reason || '—'}`,
         ln.high_speed ? 'warn' : ''],
       ['Branch', (ln.branch_intent || 'straight').toUpperCase(), uturn || '—', uturn ? 'warn' : ''],
-      ['Last tag', ln.last_tag || '–', ln.last_tag_action || '—', ''],
       ['Travel', `${num(ln.followed_m, 1)} m`, `track ${num(ln.track_hz, 0)} Hz`, ''],
     ].concat(ln.loc_health ? [
       // Tape localization in shadow (tracked plan 3, P1): display only, it decides nothing yet.
@@ -315,7 +299,6 @@ onState(st => {
   }
   calls(ln);
   lineTrack(st.line_track);
-  rfidTags(st.rfid);
   placeFollower();
 });
 </script>{% endblock %}

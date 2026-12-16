@@ -74,7 +74,7 @@ def test_a_stop_waiting_for_attach_or_release_calls_in_auto():
 def test_no_call_in_manual_on_stale_line_state_or_for_other_holds():
     assert not call_wanted(False, HOLD, "station", True), "selector MANUAL"
     assert not call_wanted(True, HOLD, "station", False), "line layer gone quiet"
-    for cause in ("estop", "field", "rfid", "markers", "position", "prereq", "authority", "drive_fault", ""):
+    for cause in ("estop", "field", "markers", "position", "prereq", "authority", "drive_fault", ""):
         assert not call_wanted(True, HOLD, cause, True), cause
     # a Start took it to ARMED; a Reset or the end of the run to IDLE / DONE
     for state in (0, ARMED, RUNNING, DONE, 5, None):

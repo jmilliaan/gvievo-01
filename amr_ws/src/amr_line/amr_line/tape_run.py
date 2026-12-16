@@ -1,58 +1,41 @@
-"""One LINE run's mission state: the RFID tag table, branches, marker speed zone, stops, U-turn.
+"""One LINE run's mission state: branches, marker speed zone, stops, U-turn.
 
-Schema v2 (2026-10-08): the mission is the site's tag reference table
-(agv_core.mission). Pure: no ROS, no clock of its own, no I/O. FollowJob owns
-one, feeds it a frozen RFID snapshot and the follower each tick, and acts on
-what it asks for:
+Schema v3 (agv_core.mission; RFID removed 2026-12-16). Pure: no ROS, no clock of its
+own, no I/O. FollowJob owns one, feeds it the follower each tick, and acts on what it
+asks for:
 
     stop          {"kind": "station", "tag", "where", "role", "distance_m"} while
-                  a measured stop is in progress or parked at a stop
+                  a measured stop is in progress or parked at a stop ("tag" names the
+                  cue: a marker run's home marker)
     uturn_req     {"tag", "direction", "approach_mps", "decel_m", "decel_rpm_s",
                   "max_approach_m", "phase", "travel_m", "level", "gone"} from the
-                  U-turn tag until the turn ends. phase: approach (slow to the
-                  creep within decel_m, follow until the tape is gone) -> stopping
-                  (command zeroed at once) -> the pivot (self.uturn, amr_line.uturn).
-                  A hold keeps it (hold_u_turn, owner 2026-11-16): a pivot under way
-                  becomes phase "resume" with "resume" = uturn.carry() until the
-                  wheels are still after the hold (resume_u_turn)
-    link_lost     why the RFID stream can no longer be trusted while driving
-                  (link down, reconnect, buffer overrun): the job holds the
-                  vehicle for a person. A missed tag here means a station or the
-                  U-turn driven past.
+                  U-turn cue (a marker strip or the guide page) until the turn ends.
+                  phase: approach (slow to the creep within decel_m, follow until the
+                  tape is gone) -> stopping (command zeroed at once) -> the pivot
+                  (self.uturn, amr_line.uturn). A hold keeps it (hold_u_turn, owner
+                  2026-11-16): a pivot under way becomes phase "resume" with "resume" =
+                  uturn.carry() until the wheels are still after the hold (resume_u_turn)
     fault         a mission error the run cannot continue from
     events        (level, text) pairs for the operator, drained by the node
 
-Which reads count:
-    departed tag  the stop just left (or, at the first Start, the stop the
-                  vehicle is parked past) is suppressed until it has left the
-                  antenna field - however slowly the vehicle pulls away
-    U-turn re-pass  the U-turn's own tag, driven back over after the pivot, is
-                  suppressed once within the approach distance plus a margin
-    ignore_s      the table row's window (amr_line.tag_table.TagTable)
-    held          reads while stopped or held cannot start a stop or a U-turn
-
 Speed (tracked-speed-plan-1, 2026-10-08; MLS markers since 2026-10-09): NORMAL unless
-the high zone (amr_line.speed_zone) grants HIGH. RFID never touches the speed: the
+the high zone (amr_line.speed_zone) grants HIGH. The
 zone is a pair of MLS marker codes, fed by markers() and acted on only while driving,
 on a clean read (line good, within MARKER_MAX_LCP2_MM of the tape centre - a pivot
 over a marker reads a code off the tape, seen 2026-10-09). The marker stream going
 down, or a marker event lost on the way, takes ARMED or HIGH away. Marker events are
 always on (2026-10-23): a mission without a high_zone is the way to run NORMAL only.
-No RFID tag sets the speed (2026-10-09): a stop parks HIGH and the departure resumes it,
-an RFID-link or protective-field hold parks it and the resume restores it
-(park_high/resume_high). The U-turn tag is the one exception: the pivot reverses the
+A stop parks HIGH and the departure resumes it, a protective-field hold parks it and the
+resume restores it (park_high/resume_high). The U-turn is the one exception: the pivot reverses the
 vehicle, so the run goes on NORMAL until the markers grant HIGH again. A U-turn, any
 other hold or a curve-guard trip takes HIGH away. Every distance it counts is WHEEL
 travel handed in by the job (advance()).
 
-Branch tags are honoured held or driving: a branch exit passed during a hold must
-still clear its latch.
-
 No mission (or "empty") is plain line following: nothing here ever asks for
 anything, and the follower runs at AUTO_RPM with the default branch order.
 
-Marker run (mission marker_run, 2026-10-18, tracked plan 3 section 7.5): no RFID. Phase
-"out" until the pivot: the first uturn_code starts the same U-turn a u_turn tag would.
+Marker run (mission marker_run, 2026-10-18, tracked plan 3 section 7.5). Phase
+"out" until the pivot: the first uturn_code starts the U-turn.
 Phase "back" after it: the uturn_code re-passed within the approach distance is skipped,
 the first home_code ends the run at home (role home), and any later uturn_code is the
 BACKSTOP - the home marker was missed - and faults the run at once. With ONE code for both
@@ -61,8 +44,8 @@ of wheel travel from EITHER end - since the Start out (the home strip and the ba
 lie just past HOME-N: run 2026-10-23 16:13 took its own home strip for the U-turn 1 s
 after Start), since the pivot back - and the first read after that is the U-turn or home.
 
-Guided mission (2026-10-23): the engineer's branch orders (order()) drive the same latch a
-tag would, one shot, consumed by the next fork; the pivot clears any order still standing.
+Guided mission (2026-10-23): the engineer's branch orders (order()) drive the branch
+latch, one shot, consumed by the next fork; the pivot clears any order still standing.
 The follower's cruise is capped at the mission's cruise_mps outside HIGH. A guided mission
 with a high_zone (2026-10-24) has a speed toggle (select_speed(), the guided page): NORMAL,
 the default, ignores the zone codes; HIGH lets them act as in any mission - HIGH only from
@@ -79,7 +62,7 @@ from agv_core import config as vehicle
 from agv_core import kinematics
 from agv_core import mission as missions
 
-from amr_line import branch, speed_zone, tag_table, uturn
+from amr_line import branch, speed_zone, uturn
 
 INFO, WARN = "info", "warn"
 
@@ -125,15 +108,16 @@ def u_turn_error(sensor):
 
 
 class TapeRun:
-    def __init__(self, mission=None, destination=None):
+    def __init__(self, mission=None):
         from agv_core import mission as missions  # noqa: PLC0415
 
         m = mission or missions.parse(missions.EMPTY)
         self.mission = m
         self.name = m["MISSION_NAME"]
-        self.table = tag_table.TagTable(m, destination)
+        # No tag rows feed the ladder (RFID removed 2026-12-16): the default and a guided
+        # run's orders by hand are its only inputs.
         self.branch = branch.BranchEngine(
-            m["BRANCH_LATCH"], positive_is_left=vehicle.BRANCH_POSITIVE_IS_LEFT, default=m["BRANCH_DEFAULT"]
+            [], positive_is_left=vehicle.BRANCH_POSITIVE_IS_LEFT, default=m["BRANCH_DEFAULT"]
         )
         self.events: list[tuple[str, str]] = []
         self.speed = speed_zone.SpeedZone(m["HIGH_ZONE"], normal_rpm=vehicle.AUTO_RPM,
@@ -141,19 +125,10 @@ class TapeRun:
                                           drive_decel_rpm_s=vehicle.DECEL_RPM_S)
         self.guard = speed_zone.CurveGuard(vehicle.CURVE_GUARD_KAPPA, vehicle.CURVE_GUARD_E_MM)
         self.fault: str | None = None
-        self.link_lost: str | None = None
         self.stop: dict | None = None
         self.uturn_req: dict | None = None
         self.uturn: uturn.UTurn | None = None
         self.uturn_last: dict | None = None
-        self.uturn_skip: str | None = None
-        self.uturn_skip_m = 0.0
-        self.uturn_rearm_m = 0.0
-        self.last_encounter: dict | None = None
-        self._cursor = 0
-        self._generation = None
-        self._departure_tag: str | None = None
-        self._departure_at: float | None = None
         self.mrun = m.get("MARKER_RUN")
         self.mrun_phase = "out" if self.mrun else None
         self.marker_lost: str | None = None
@@ -167,14 +142,6 @@ class TapeRun:
         self._follower = None         # for a home stop begun from advance()
         self._mrun_back_m = 0.0       # wheel travel since the pivot (shared-code home arming)
         self.hold_req = None          # (cause, why): a hold the job takes before the next point
-        # Missed-tag backstop (WP-A7): wheel travel since the last read of a tag in the table.
-        self.max_tag_gap_m = m.get("MAX_TAG_GAP_M")
-        self.tag_gap_m = 0.0
-        # WP-A9: set by the job while held for a cause that resumes by itself (the field). The
-        # vehicle may still be braking then: a stop or U-turn tag read in that time, or the link
-        # dropping, is a point driven past that the resume must not drive on from.
-        self.held_auto = False
-        self.missed_while_held: str | None = None
         self.guided = m.get("GUIDED")
         # A guided mission's own tape-end U-turn (2026-11-18, no marker_run): the guide page
         # starts its approach at once; "out" until the pivot, "back" after it.
@@ -205,7 +172,7 @@ class TapeRun:
         return "home" if (self.stop or {}).get("role") == "home" else "station"
 
     def result(self):
-        return self.table.result()
+        return "run complete"
 
     @property
     def speed_select(self):
@@ -214,57 +181,13 @@ class TapeRun:
             return ""
         return "high" if self.high_select else "normal"
 
-    @property
-    def active(self):
-        """Does this run act on any tag at all?"""
-        return bool(self.mission["TAGS"] or self.mission["BRANCH_LATCH"] or self.mrun)
-
-    @property
-    def needs_link(self):
-        """Must the RFID link be up to start and to keep driving?
-
-        Stops and branches: a missed tag is a station driven past or a wrong
-        turn. Never the speed zone: that is the MLS markers' (markers()). U-turn
-        tags alone (plain line following, missions/empty.json) do not: a missed
-        U-turn tag ends at the tape end, where the follower's line-loss stop
-        already halts the vehicle.
-        """
-        return bool(self.mission["BRANCH_LATCH"]
-                    or any(r["action"] != "u_turn" for r in self.mission["TAGS"].values()))
-
-    # -- RFID cursor -------------------------------------------------------
-    def sync(self, rfid):
-        """Not running: everything read so far is history, not route input."""
-        rfid = rfid or {}
-        self._cursor = rfid.get("encounter_seq", 0)
-        self._generation = rfid.get("generation", 0)
-        self.link_lost = None
-
-    def depart(self, now, rfid, resumed_tag=None):
-        """Start (or resume from a stop) committed.
-
-        resumed_tag is the stop being left. At the first Start there is none, so
-        the last tag encountered stands in when it is a stop: a vehicle parked
-        past Home must not stop at Home again on its first read of the tag.
-        """
-        rfid = rfid or {}
-        if resumed_tag is None:
-            enc = rfid.get("encounters") or ()
-            last = enc[-1][1] if enc else None
-            row = self.table.row(last) if last else None
-            if row is not None and row["action"] == "stop":
-                resumed_tag = last
-        self.sync(rfid)
-        self.tag_gap_m = 0.0
-        if resumed_tag is not None:
-            self._departure_tag, self._departure_at = resumed_tag, now
-            self.table.departed(now, resumed_tag)
+    def depart(self, now, resumed_tag=None):
+        """Start (or resume from a stop) committed. resumed_tag: the stop being left (the
+        position engine serves it; nothing to do here)."""
         self.stop = None
         ev = self.speed.resume()
         if ev:
             self.events.append(ev)
-        if self.table.destination:
-            self.events.append((INFO, f"departing for {self.table.destination}"))
 
     @property
     def needs_markers(self):
@@ -278,120 +201,32 @@ class TapeRun:
         if ev:
             self.events.append(ev)
         self._odo_m += max(0.0, distance_m or 0.0)
-        if self.max_tag_gap_m:
-            self.tag_gap_m += max(0.0, distance_m or 0.0)
-            if self.tag_gap_m > self.max_tag_gap_m and self.hold_req is None:
-                self.hold_req = ("rfid_overdue",
-                                 f"no tag of the mission read for {self.tag_gap_m:.1f} m "
-                                 f"(max_tag_gap_m {self.max_tag_gap_m:g}): a tag may have been missed")
-                self.tag_gap_m = 0.0  # counted afresh from the operator's Start
         if self._mrun_skip_m > 0.0:
             self._mrun_skip_m = max(0.0, self._mrun_skip_m - max(0.0, distance_m))
         if self.mrun_phase == "out":
             self._mrun_out_m += max(0.0, distance_m)
         elif self.mrun_phase == "back":
             self._mrun_back_m += max(0.0, distance_m)
-        if self.uturn_skip is not None:
-            self.uturn_skip_m += max(0.0, distance_m)
-            if self.uturn_skip_m > self.uturn_rearm_m:
-                self.uturn_skip = None
         if self._mrun_pending is not None:
             self._mrun_release()
 
-    def _lose_link(self, why):
-        if self.needs_link and self.link_lost is None:
-            self.link_lost = why
-
-    def scan(self, now, rfid, driving, follower):
-        """Consume the frozen, ordered batch once. Returns the tags, in order,
-        for the branch ladder - which sees every one, held or not."""
-        rfid = rfid or {}
-        seq = rfid.get("encounter_seq", 0)
-        generation = rfid.get("generation", 0)
-        changed = self._generation is not None and generation != self._generation
-        connected = bool(rfid.get("comms_ok", False))
-        if changed or not connected:
-            self._generation, self._cursor = generation, seq
-            self._lose_link("RFID link lost" if not connected
-                            else "RFID link re-established mid-run: a tag may have been missed")
-            return []
-        self._generation = generation
-        pending = [(n, t) for n, t in rfid.get("encounters", ()) if n > self._cursor]
-        if pending and pending[0][0] != self._cursor + 1:
-            self._cursor = seq
-            self._lose_link("RFID encounter buffer overrun: tags were missed")
-            return []
-        # The cursor moves only over encounters actually consumed (WP-A1). The status seq
-        # never runs ahead of a delivered encounter (rfid_node publishes it first, on one
-        # ordered topic), so a seq past the last one consumed is an encounter lost.
-        # The tags that did arrive are still handled below: a stop among them must apply.
-        if pending:
-            self._cursor = pending[-1][0]
-        if seq > self._cursor:
-            # The cursor stays: should the encounter still arrive, it is handled then.
-            self._lose_link("RFID encounter missing: the reader counted a tag this run never received")
-        # The departed tag stays suppressed until it has left the field.
-        age = rfid.get("tag_age_s")
-        clear = vehicle.RFID_TAG_CLEAR_S
-        if (self._departure_tag is not None and now - self._departure_at >= clear
-                and (age is None or age >= clear)):
-            self._departure_tag = None
-        tags = []
-        for number, tag in pending:
-            tags.append(tag)
-            if self._departure_tag is not None:
-                if tag == self._departure_tag:
-                    self._record(now, number, tag, "suppressed", "departed stop, still in the field")
-                    continue
-                self._departure_tag = None
-            row = self.table.row(tag)
-            if row is None:
-                self._record(now, number, tag, "no tag rule")
-                continue
-            self.tag_gap_m = 0.0          # a tag of the table: where we are is known again
-            left = self.table.window_left(now, tag)
-            if left > 0:
-                self._record(now, number, tag, "ignored", f"ignore window, {left:.1f} s left")
-                continue
-            # Reads while stopped cannot start anything: a dwell or a recovery
-            # must not queue up stops.
-            if not driving or self.stop is not None or self.uturn_req is not None:
-                self._record(now, number, tag, "suppressed", "held or stopped")
-                if self.held_auto and row["action"] in ("stop", "u_turn") and self.missed_while_held is None:
-                    self.missed_while_held = row.get("label") or f"tag {tag}"
-                continue
-            if row["action"] == "u_turn":
-                self._u_turn_tag(now, number, row)
-                continue
-            # Station tags never touch the speed zone (operator, 2026-10-08): passing a
-            # machine is not a speed event, and a stop parks HIGH for the departure.
-            applies, why = self.table.stop_applies(row)
-            self.table.acted(now, tag)
-            if not applies:
-                self._record(now, number, tag, f"passed {row['label']}", why)
-                self.events.append((INFO, f"passed {row['label']} (tag {tag}): {why}"))
-                continue
-            self._begin_stop(row, follower)
-            self._record(now, number, tag, f"stop {row['label']}")
-        return tags
-
-    def _record(self, now, sequence, tag, action, reason=None):
-        self.last_encounter = dict(sequence=sequence, tag=tag, action=action, reason=reason, at=now)
+    def scan(self, now, driving, follower):
+        """Once per tick, held or driving, before steer(): the engine's own decisions. Nothing
+        here for a tape mission (its cues are markers(), the tape end and the guide page);
+        the position engine (site_run) decides its stops and U-turns here."""
 
     # -- stops ---------------------------------------------------------------
     def _begin_stop(self, row, follower):
         dist = row["stop_distance_m"]
-        # Every stop parks HIGH the same way, Home included: the stop tag decides where to
+        # Every stop parks HIGH the same way, Home included: the stop cue decides where to
         # stop, never the speed. A run from Home is a new run and starts NORMAL anyway.
         if self.speed.park(f"stop {row['label']}"):
             self.events.append((INFO, f"speed NORMAL: {self.speed.reason}"))
         rate = follower.begin_measured_stop(dist)
-        if row["role"] == "destination":
-            self.table.reached = True
         self.stop = {"kind": "station", "tag": row["tag"], "where": row["label"], "role": row["role"],
                      "distance_m": dist}
         then = "run complete" if row["role"] == "home" else "press Start to go on"
-        self.events.append((INFO, f"{row['label']} (tag {row['tag']}) - stopping over {dist:.2f} m"
+        self.events.append((INFO, f"{row['label']} ({row['tag']}) - stopping over {dist:.2f} m"
                             + (f" ({rate:.0f} r/min/s)" if rate else "") + f", {then}"))
 
     # -- speed ------------------------------------------------------------------
@@ -636,7 +471,7 @@ class TapeRun:
             self.speed.travel(distance_m)
 
     def park_high(self, reason):
-        """A protective-field or RFID-link hold while running (operator, 2026-10-09): HIGH comes back on
+        """A protective-field hold while running (operator, 2026-10-09): HIGH comes back on
         the resume, like a station departure. A measured station stop in progress already
         parked HIGH: left alone."""
         if self.stop is not None:
@@ -659,8 +494,7 @@ class TapeRun:
 
     @property
     def high(self):
-        """HIGH granted by the marker zone. No RFID tag touches it (2026-10-09): junction
-        slow zones are refused by the mission loader."""
+        """HIGH granted by the marker zone."""
         return self.speed.high
 
     def change_rate(self):
@@ -703,16 +537,14 @@ class TapeRun:
         self.events.append((INFO, msg))
         return True, msg
 
-    def steer(self, sensor, tags, followed_mm):
-        """Scan each new tag, then the no-tag fork scan. Returns (choice, high)."""
+    def steer(self, sensor, followed_mm):
+        """The fork scan, then the branch choice. Returns (choice, high)."""
         nlcp = (sensor or {}).get("nlcp")
         if nlcp in MULTI_NLCP:
             self._multi_at = self._odo_m
         if (sensor or {}).get("has_track") and sensor.get("track_level") is not None:
             self._level = sensor["track_level"]
-        for tag in tags:
-            self._branch_scan(nlcp, tag)
-        self._branch_scan(nlcp, None)
+        self._branch_scan(nlcp)
         was = self.branch.unhonoured
         _, choice = self.branch.choose(nlcp, (sensor or {}).get("tracks"), followed_mm)
         if self.branch.unhonoured and not was:
@@ -720,34 +552,18 @@ class TapeRun:
                                       f"diverter - carrying straight on"))
         return choice, self.high
 
-    def _branch_scan(self, nlcp, tag):
+    def _branch_scan(self, nlcp):
         was, was_forks = self.branch.ladder.intent(), self.branch.forks
-        intent = self.branch.scan(tag, nlcp)
-        if intent != was:
-            if intent != branch.STRAIGHT:
-                self.events.append((INFO, f"branch {intent} (tag {tag})"))
-            elif self.branch.forks != was_forks:
+        intent = self.branch.scan(None, nlcp)
+        if intent != was and intent == branch.STRAIGHT:
+            if self.branch.forks != was_forks:
                 self.events.append((INFO, f"branch {was} taken - order consumed at the fork"))
             else:
-                self.events.append((INFO, f"branch cleared (tag {tag})"))
+                self.events.append((INFO, "branch cleared"))
 
     # -- U-turn ----------------------------------------------------------------
-    def _u_turn_tag(self, now, number, row):
-        tag = row["tag"]
-        if tag == self.uturn_skip:
-            self.uturn_skip = None
-            self._record(now, number, tag, "suppressed", "own U-turn tag passed after turning")
-            return
-        self.table.acted(now, tag)
-        missed = self.table.note_u_turn()
-        if missed:
-            self.events.append((WARN, f"destination {missed} not reached before the U-turn: its tag "
-                                      f"was missed. It will not be served from the return leg."))
-        self._start_u_turn(row, f"U-turn tag {tag}")
-        self._record(now, number, tag, f"u-turn {row['direction']}")
-
     def _start_u_turn(self, row, what):
-        """The U-turn approach, from a tag or a marker: slow to the creep, stop at the tape end."""
+        """The U-turn approach, from a marker or the guide page: slow to the creep, stop at the tape end."""
         self.drop_high("U-turn")
         self.uturn_forced = False                   # any U-turn consumes the guide page's order
         self.uturn_req = {"tag": row["tag"], "direction": row["direction"],
@@ -780,12 +596,12 @@ class TapeRun:
             req["gone"] += 1
             if req["gone"] >= TAPE_GONE_TICKS:
                 req["phase"] = "stopping"
-                self.events.append((INFO, f"tape ended {req['travel_m']:.2f} m after the U-turn tag - "
-                                          f"stopping now to pivot {req['direction']}"))
+                self.events.append((INFO, f"tape ended {req['travel_m']:.2f} m after the U-turn cue "
+                                          f"({req['tag']}) - stopping now to pivot {req['direction']}"))
                 return None
         if req["travel_m"] > req["max_approach_m"]:
-            return (f"U-turn: the tape did not end within {req['max_approach_m']:.1f} m of tag "
-                    f"{req['tag']}")
+            return (f"U-turn: the tape did not end within {req['max_approach_m']:.1f} m of the cue "
+                    f"({req['tag']})")
         return None
 
     def begin_spin(self, counts, counts_per_rev):
@@ -815,9 +631,6 @@ class TapeRun:
                 else ", gyro stale: encoder gate only")
         self.uturn_last = dict(self.uturn_snapshot() or {}, active=False)
         self.uturn = self.uturn_req = None
-        # Its own tag lies about the approach distance back along the tape.
-        self.uturn_skip, self.uturn_skip_m = req["tag"], 0.0
-        self.uturn_rearm_m = req["travel_m"] + uturn.REARM_MARGIN_M
         if self.g_phase == "out":
             self.g_phase = "back"
         if self.mrun is not None:

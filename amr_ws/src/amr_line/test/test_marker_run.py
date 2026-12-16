@@ -1,5 +1,5 @@
 """Marker run (mission marker_run, tracked plan 3 section 7.5): the straight in front of MRU
-with no RFID. Code 2 starts the CW U-turn on the way out, code 1 ends the run at home on
+Code 2 starts the CW U-turn on the way out, code 1 ends the run at home on
 the way back, a code 2 on the way back past the skip distance is the backstop (home marker
 missed: FAULT). Real FollowJob, synthetic clock, wheel counts and marker stream."""
 
@@ -21,7 +21,6 @@ def mission():
 
 def started():
     w = World(mission())
-    w.comms = False                     # no RFID at all: it starts and drives without the link
     w.start()
     w.drive(1.0)
     assert w.job.state == lj.RUNNING, w.job.reason
@@ -56,11 +55,11 @@ def pivot(w):
     assert w.job.tape.mrun_phase == "back"
 
 
-def test_the_mission_loads_and_needs_no_rfid():
+def test_the_mission_loads_and_needs_the_markers():
     m = mission()
-    assert m["TAGS"] == {} and m["HOME"] is None and m["MARKER_RUN"]["home_code"] == HOME_CODE
+    assert m["MARKER_RUN"]["home_code"] == HOME_CODE
     w = started()
-    assert not w.job.tape.needs_link and w.job.tape.needs_markers
+    assert w.job.tape.needs_markers
 
 
 def test_a_full_lap_out_pivot_back_home():

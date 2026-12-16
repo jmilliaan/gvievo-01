@@ -4,14 +4,12 @@
     python3 tools/bag_report.py ~/.amr/runs/<stamp>        (needs amr_ws sourced)
 
 Writes <run>/csv/*.csv and prints:
-  - the timeline: line states, holds, RFID tags acted on, U-turn phases, speed
+  - the timeline: line states, holds, U-turn phases, speed
     zone, field warnings, mux source changes, drive power, panel edges, events;
   - per segment (between line-state/U-turn changes): duration, distance, mean and
     max speed, lateral error RMS / max and the dominant oscillation period;
   - per U-turn: approach length, overrun past the tape end, pivot angle by the
     encoders and by the gyro, how long it took to centre and the error it ended on;
-  - per RFID tag pass (rfid_node's "RFID pass" log lines): reads, duration, speed,
-    read-zone length and RSSI - the read margin behind a missed tag;
   - per MLS marker (/amr/line_marker events): code, track position at the read,
     then the count per code and the stream's last status, rejects and aborts.
 Time is seconds from the first recorded message (bag receive time).
@@ -30,11 +28,6 @@ from amr_base import diff_drive  # noqa: E402
 from amr_base.wire import LINE_NAMES as LINE_STATES  # noqa: E402 - needs the sourced ROS overlay
 from amr_base.wire import MUX_NAMES as MUX_SOURCES  # noqa: E402
 
-from agv_core import config  # noqa: E402
-from agv_core.drivers import rfid  # noqa: E402
-
-# A pass with this few reads was nearly a missed tag.
-MARGINAL_READS = 2
 # line_track.csv's lateral_mm column; the marker columns come after it. (Until 2026-10-09 the
 # U-turn report read column 11 here, one past the end of the row: an IndexError.)
 LAT = 10
@@ -151,7 +144,7 @@ def main(run):
 
     # -- line state --------------------------------------------------------------------
     fields = ["state", "hold_cause", "engine_state", "error_mm", "v_mps", "followed_m", "mission",
-              "destination", "station", "stop_where", "uturn_phase", "last_tag", "last_tag_action",
+              "station", "stop_where", "uturn_phase",
               "high_speed", "speed_reason", "at_home", "job_result", "drive_power", "message"]
     rows, was = [], {}
     for t, m in bag.get("/amr/line_state", []):
@@ -163,27 +156,8 @@ def main(run):
             if row[f] != was.get(f):
                 if (f in was or row[f]) and (f != "hold_cause" or row[f]):
                     ev(t, f"{label}: {row[f]!s}" + (f"  ({row['message']})" if f == "state" else ""))
-        if row["last_tag"] and (row["last_tag"], row["last_tag_action"]) != (was.get("last_tag"),
-                                                                             was.get("last_tag_action")):
-            ev(t, f"tag {row['last_tag']}: {row['last_tag_action']}")
         was = row
     write_csv(csvd, "line_state.csv", ["t"] + fields, rows)
-
-    # -- RFID encounters ---------------------------------------------------------------
-    rf = [(t - t0, m.rfid_tag, m.encounter_seq, m.rssi_dbm, int(m.comms_ok))
-          for t, m in bag.get("/amr/rfid", []) if not m.heartbeat]
-    write_csv(csvd, "rfid.csv", ["t", "tag", "encounter_seq", "rssi_dbm", "comms_ok"], rf)
-    last_d = {}
-    for t, tag, seq, rssi, _ in rf:
-        d = at(wheels, t, 3)
-        gap = ""
-        if d is not None and last_d:
-            prev_tag, prev_d = last_d["tag"], last_d["d"]
-            gap = f", {d - prev_d:.2f} m after {prev_tag}"
-        timeline.append((t, f"RFID read {tag} (#{seq}, {rssi:.1f} dBm"
-                            + (f", odo {d:.2f} m" if d is not None else "") + gap + ")"))
-        if d is not None:
-            last_d = {"tag": tag, "d": d}
 
     # -- MLS markers: events, and the last heartbeat's status --------------------------
     mk_msgs = bag.get("/amr/line_marker", [])
@@ -247,35 +221,6 @@ def main(run):
     print("\nTIMELINE")
     for t, what in sorted(timeline):
         print(f"  {t:8.2f}  {what}")
-
-    print("\nRFID PASSES (a pass ends tag_clear_s after its last read; logged when it ends)")
-    passes = []
-    for t, m in bag.get("/rosout", []):
-        g = rfid.parse_pass_summary(m.msg)
-        if not g:
-            continue
-        reads, dur = g["reads"], g["duration_s"]
-        end = t - t0
-        mid = end - config.RFID_TAG_CLEAR_S - dur / 2.0   # logged clear_s after the last read
-        v = at(wheels, mid, 1)
-        passes.append((round(mid, 2), g["tag"], reads, dur, v, None if v is None else abs(v) * dur,
-                       g["rssi_peak"], g["rssi_mean"], g["rssi_min"]))
-    write_csv(csvd, "rfid_passes.csv", ["t_mid", "tag", "reads", "duration_s", "v_mps", "zone_m",
-                                        "rssi_peak", "rssi_mean", "rssi_min"], passes)
-    if not passes:
-        print("  none logged (rfid_node older than 2026-10-09, or no tag passed)")
-    for mid, tag, reads, dur, v, zone, peak, mean, low in passes:
-        moving = v is not None and abs(v) > 0.05
-        flag = "  MARGINAL" if moving and reads <= MARGINAL_READS else ""
-        print(f"  {mid:8.2f}  {tag}  {reads:4d} reads  {dur:5.2f} s"
-              + (f"  {abs(v):.2f} m/s  zone {zone:.2f} m" if moving else "  standing      ")
-              + f"  rate {reads / dur if dur > 0 else 0:5.1f}/s"
-              + f"  RSSI {peak:.0f}/{mean:.0f}/{low:.0f} dBm{flag}")
-    moving = [p for p in passes if p[4] is not None and abs(p[4]) > 0.05]
-    if moving:
-        n = sorted(p[2] for p in moving)
-        print(f"  moving passes {len(moving)}: reads min {n[0]} median {n[len(n) // 2]}, "
-              f"{sum(1 for x in n if x <= MARGINAL_READS)} marginal (<= {MARGINAL_READS} reads)")
 
     print("\nMLS MARKERS")
     if not mk_msgs:

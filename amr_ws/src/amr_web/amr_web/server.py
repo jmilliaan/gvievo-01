@@ -73,7 +73,7 @@ class Adapter(Protocol):
     live: Any  # live.LiveStore; optional (hasattr): the demo serves no live view
     # tape layer (2026-10-02): clear moves nothing; only physical Start runs (no arm, 2026-10-07)
     def line_clear(self) -> tuple[bool, str]: ...
-    def line_mission(self, name: str, destination: str = "") -> tuple[bool, str]: ...
+    def line_mission(self, name: str) -> tuple[bool, str]: ...
     def line_branch(self, side: str) -> tuple[bool, str]: ...
     def line_speed(self, level: str) -> tuple[bool, str]: ...
     def line_uturn(self, force: bool) -> tuple[bool, str]: ...
@@ -133,7 +133,6 @@ def create_app(
     state_dir: str | None = None,  # None: agv_core.paths
     internet_probe: netcheck.InternetProbe | None = None,
     product: str | None = None,  # tape | slam | both; None = the profile's `tracked`
-    rfid_enabled: bool | None = None,  # None = the profile's rfid.enabled
 ) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static", static_url_path="/static")
     app.config["MAPS_DIR"] = os.path.expanduser(maps_dir)
@@ -167,18 +166,6 @@ def create_app(
 
     product = product or _product()
 
-    def _rfid_enabled() -> bool:
-        """The profile's rfid.enabled (owner 2026-11-16: RFID not used, false on both units). A
-        disabled reader is hidden, not shown as "link down". A dev box without a profile: on."""
-        try:
-            from agv_core import config  # noqa: PLC0415
-
-            return bool(config.RFID_ENABLED)
-        except Exception:  # noqa: BLE001
-            return True
-
-    rfid_enabled = _rfid_enabled() if rfid_enabled is None else bool(rfid_enabled)
-
     tracked_ok = product in ("tape", "both")
     trackless_ok = product in ("slam", "both")
 
@@ -189,8 +176,7 @@ def create_app(
         tab for the other product is not offered at all."""
         return {"role": _role(), "OPERATOR": rolemod.OPERATOR, "ENGINEER": rolemod.ENGINEER,
                 "product": product, "tracked_ok": tracked_ok, "trackless_ok": trackless_ok,
-                "fresh_s": alarmview.FRESH_S, "jog_consts": jog.page_constants(),
-                "rfid_enabled": rfid_enabled}
+                "fresh_s": alarmview.FRESH_S, "jog_consts": jog.page_constants()}
 
     def _banner() -> dict | None:
         try:
@@ -359,11 +345,10 @@ def create_app(
         _need(tracked_ok)
         from agv_core import mission as missions  # noqa: PLC0415
 
-        # Each mission's destination stops, so the page can offer them as a list
-        # rather than free text. A file that does not validate is listed with its
-        # error: selecting it is refused by the layer anyway, with the same words.
+        # A file that does not validate is listed with its error: selecting it is refused by
+        # the layer anyway, with the same words.
         # notes: each mission's branch and speed rule, "empty" included (the "none" entry).
-        names, dests, errors, notes = [], {}, {}, {}
+        names, errors, notes = [], {}, {}
         for n in missions.list_missions():
             try:
                 m = missions.load(n)
@@ -372,11 +357,8 @@ def create_app(
                 errors[n] = str(e)
             if m is not None:
                 notes[n] = missions.summary(m)
-            if n == "empty":
-                continue
-            names.append(n)
-            if m is not None:
-                dests[n] = missions.destinations(m)
+            if n != "empty":
+                names.append(n)
         # The site mission is a job only with the live position engine (tracked plan 4).
         try:
             from agv_core import config  # noqa: PLC0415
@@ -387,7 +369,7 @@ def create_app(
                 notes[site] = "trips from machine calls (Run → Calls), driven by position; Start at HOME"
         except Exception:  # noqa: BLE001 - a dev box without a profile
             pass
-        return jsonify({"missions": names, "destinations": dests, "errors": errors, "notes": notes})
+        return jsonify({"missions": names, "errors": errors, "notes": notes})
 
     @app.post("/api/line/mission")
     def api_line_mission():
@@ -395,7 +377,7 @@ def create_app(
         d, err = _body()
         if err:
             return err
-        return _call(adapter.line_mission, str(d.get("name", "") or ""), str(d.get("destination", "") or ""))
+        return _call(adapter.line_mission, str(d.get("name", "") or ""))
 
     @app.post("/api/line/clear")
     def api_line_clear():

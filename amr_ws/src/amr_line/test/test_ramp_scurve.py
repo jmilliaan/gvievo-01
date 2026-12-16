@@ -2,7 +2,7 @@
 
 Before the taper the acceleration built at the jerk limit but was cut from the
 full rate to zero in one tick on arrival. Every speed change the tracked product
-makes - start, stop, slow zone, RFID speed toggle - goes through this ramp, and
+makes - start, stop, slow zone, speed zone - goes through this ramp, and
 the follower's rate must stay under the mux's AUTO a_max (0.3 m/s^2) so the mux
 passes it through instead of reshaping it into a trapezoid.
 """

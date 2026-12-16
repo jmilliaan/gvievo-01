@@ -217,8 +217,8 @@ def test_dio_one_bad_reply_is_retried_not_lost():
 def test_dio_health():
     """comms_ok keys on recent SUCCESSFUL scans, not on socket state.
 
-    The opposite of RfidLink, deliberately: the reader is push-only so silence
-    is normal, but this module is polled, so silence is the fault.
+    Deliberately data flow, not the socket: this module is polled, so silence is
+    the fault.
     """
     print("\ndio: health verdict")
 

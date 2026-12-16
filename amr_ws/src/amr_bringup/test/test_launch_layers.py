@@ -34,7 +34,6 @@ BASE_EXES = {
     "robot_state_publisher",
     "event_recorder_node",  # WP-H3, real and sim
 }
-# rfid_node only with rfid.enabled (decision 23: false on both units, 2026-11-16)
 HW_EXES = {"drive_node", "panel_node", "sick_safetyscanners2_node"}
 # diff_drive_odom and imu_bias are sim only since WP-C5/C10 (2026-11-16): on the vehicle drive_node
 # publishes /odom_raw and /imu/data itself, so a second publisher there would fight it.
@@ -570,7 +569,7 @@ def test_the_executor_assumes_the_field_clear_only_in_sim(tmp_path):
     assert any(p.get("field_source") == "scanner" for p in params), "the default is the vehicle"
 
 
-# ---- WP-H4 (H-P1-5): every node is required or respawns; WP-P4 quiet logs; RFID off ------
+# ---- WP-H4 (H-P1-5): every node is required or respawns; WP-P4 quiet logs; no RFID ------
 
 # Nodes that are neither required() nor respawning, and why that is right.
 NOT_SUPERVISED = {
@@ -584,7 +583,7 @@ NOT_SUPERVISED = {
 # no give-up limit in Humble, so a crash loop (wrong MQTT credentials: every 5 s) shows only in
 # the role log until WP-H1's health rows report it.
 RESPAWNING_OPTIONAL = {
-    "station_bridge_node", "sick_safetyscanners2_node", "trolley_node", "rfid_node", "imu_bias_node",
+    "station_bridge_node", "sick_safetyscanners2_node", "trolley_node", "imu_bias_node",
     "survey_move_node", "event_recorder_node",
     "robot_state_publisher",  # respawns since WP-H4 (2026-11-16): a dead rsp freezes the static TF tree
 }
@@ -598,7 +597,6 @@ def _all_bases(monkeypatch):
     from agv_core import config
     monkeypatch.setattr(config, "STATION_ENABLED", True)
     monkeypatch.setattr(config, "REAR_SOURCE", "scanner")
-    monkeypatch.setattr(config, "RFID_ENABLED", True)
     sim = compose("base.launch.py", real="false", supervised="true")
     monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
     real = compose("base.launch.py", real="true", supervised="true")
@@ -636,22 +634,16 @@ def test_commissioning_node_is_required_when_supervised(monkeypatch):
     assert id(node) in watched
 
 
-def test_rfid_node_starts_only_when_the_profile_enables_it(monkeypatch):
-    from agv_core import config
-    monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
-    monkeypatch.setattr(config, "RFID_ENABLED", False)
-    assert "rfid_node" not in compose("base.launch.py", real="true")["exes"]
-    monkeypatch.setattr(config, "RFID_ENABLED", True)
-    assert "rfid_node" in compose("base.launch.py", real="true")["exes"]
-
-
-def test_both_profiles_leave_rfid_off():
+def test_no_rfid_node_and_no_rfid_in_the_profiles(monkeypatch):
+    """2026-12-16: RFID removed. No launch starts a reader node; no profile carries the block."""
     import json  # noqa: PLC0415
 
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
+    assert "rfid_node" not in compose("base.launch.py", real="true")["exes"]
     root = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "profiles")
     for name in ("agv-01.json", "agv-02.json"):
         with open(os.path.join(root, name), encoding="utf-8") as fh:
-            assert json.load(fh)["rfid"]["enabled"] is False, name
+            assert "rfid" not in json.load(fh), name
 
 
 def _ros_args(node) -> list:

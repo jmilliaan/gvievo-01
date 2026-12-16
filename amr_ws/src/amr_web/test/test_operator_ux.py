@@ -495,20 +495,20 @@ def test_the_manual_page_shows_the_line_reading_above_the_pad(tmp_path):
     assert body.index('id="line-track"') < body.index('id="jog"')
 
 
-def test_rfid_tags_show_on_the_manual_and_run_pages(tmp_path):
+def test_no_rfid_strip_on_any_page(tmp_path):
+    """2026-12-16: RFID removed. No page, script or state carries the reader strip."""
     client, _ = app_for(merged(), tmp_path)
-    for page in ("/manual", "/run"):
+    for page in ("/manual", "/run", "/home"):
         body = client.get(page).get_data(as_text=True)
-        assert 'id="rf-status"' in body and 'id="rf-tags"' in body, page
-        assert "rfidTags(st.rfid)" in body, page
-    # the last tag, large for the HMI: Run only (operator, 2026-10-07)
-    assert 'id="rf-last"' in client.get("/run").get_data(as_text=True)
-    assert 'id="rf-last"' not in client.get("/manual").get_data(as_text=True)
+        assert "rf-status" not in body and "rf-tags" not in body and "rfidTags" not in body, page
+        assert "lt-rfid" not in body and "rf-last" not in body, page
+    js = (Path(__file__).resolve().parents[1] / "amr_web" / "static" / "linetrack.js").read_text("utf-8")
+    assert "rfid" not in js.lower()
 
 
 def test_home_shows_mode_speed_and_line_tiles_and_loads_no_mission(tmp_path):
     """2026-10-08: setting a mission is not a Home thing. 2026-11-12: the live row is the selector's
-    mode (big), speed and the line sensor; no RFID tile (RFID dropped) and no marker tile for the operator."""
+    mode (big), speed and the line sensor; no RFID tile (RFID removed) and no marker tile for the operator."""
     client, _ = app_for(merged(), tmp_path)
     client.post("/api/role", json={"role": "operator"})
     body = client.get("/home").get_data(as_text=True)
@@ -558,52 +558,6 @@ def test_the_adapter_reports_measured_wheel_speed_as_body_speed(monkeypatch):
     assert a._wheels["valid"] is False and a._wheels["v_mps"] is None
 
 
-def test_the_adapter_keeps_the_rfid_link_and_the_last_tag_passes():
-    """Heartbeats set the link; each encounter is one pass, newest first, at most RFID_RECENT."""
-    import threading
-    from types import SimpleNamespace
-
-    from amr_web import adapter as ad
-
-    a = ad.RosAdapter.__new__(ad.RosAdapter)
-    a._lock = threading.Lock()
-    a._rfid, a._rfid_t = None, 0.0
-    import collections
-
-    a._rfid_tags = collections.deque(maxlen=ad.RFID_RECENT)
-    clock = [100.0]
-    a._now = lambda: clock[0]
-
-    def msg(**kw):
-        base = dict(heartbeat=False, rfid_tag="", encounter_seq=0, generation=0, comms_ok=True,
-                    rx_age_s=0.1, tag_age_s=-1.0,
-                    rssi_dbm=0.0, channel=-1, freq_mhz=0.0, reader="", config_mismatch=[])
-        base.update(kw)
-        return SimpleNamespace(**base)
-
-    assert a._rfid_state(100.0) == {"link": None, "tags": []}
-    a._on_rfid(msg(heartbeat=True, encounter_seq=0))
-    for n in range(1, ad.RFID_RECENT + 3):
-        clock[0] += 1.0
-        a._on_rfid(msg(rfid_tag=f"{n:04X}", encounter_seq=n))
-    a._on_rfid(msg(heartbeat=False, rfid_tag="", encounter_seq=99))  # no tag: not a pass
-    st = a._rfid_state(clock[0] + 0.5)
-    assert st["link"]["comms_ok"] and st["link"]["age_s"] == pytest.approx(ad.RFID_RECENT + 2 + 0.5)
-    assert [t["tag"] for t in st["tags"]][:2] == [f"{ad.RFID_RECENT + 2:04X}", f"{ad.RFID_RECENT + 1:04X}"]
-    assert len(st["tags"]) == ad.RFID_RECENT and st["tags"][0]["age_s"] == pytest.approx(0.5)
-    assert st["link"]["rssi_dbm"] is None and st["tags"][0]["rssi_dbm"] is None  # no read yet: not 0 dBm
-
-    # Read quality and the reader's configuration ride along for display.
-    mism = ["region: reader 1, profile expects 0"]
-    a._on_rfid(msg(heartbeat=True, rssi_dbm=-74.0, channel=0,
-                   reader="active RS232 US 902.75-927.25 MHz 30 dBm", config_mismatch=mism))
-    a._on_rfid(msg(rfid_tag="0020", encounter_seq=200, rssi_dbm=-72.5, channel=3))
-    st = a._rfid_state(clock[0])
-    assert (st["link"]["rssi_dbm"], st["link"]["channel"]) == (-74.0, 0)
-    assert st["link"]["reader"].startswith("active") and st["link"]["config_mismatch"] == mism
-    assert st["tags"][0]["tag"] == "0020" and st["tags"][0]["rssi_dbm"] == -72.5
-
-
 def _product_app(product, tmp_path):
     maps = tmp_path / "maps"
     maps.mkdir(exist_ok=True)
@@ -650,15 +604,15 @@ def test_a_product_the_profile_does_not_carry_is_404_not_hidden(tmp_path):
 def test_line_apis_reach_the_layer_and_never_move_anything(tmp_path):
     client, stub = _product_app("both", tmp_path)
     listing = client.get("/api/line/missions").get_json()
-    assert "line-a" in listing["missions"] and "empty" not in listing["missions"]
-    assert listing["destinations"]["line-a"] == ["MRU1", "MRU2", "MRU3", "MRU4"], "offered as a list"
+    assert "basic-right" in listing["missions"] and "empty" not in listing["missions"]
+    assert "line-a" not in listing["missions"] and "destinations" not in listing, "RFID removed 2026-12-16"
     # 2026-10-23: the picker notes each job's branch and speed rule, the "none" entry included.
     assert {"basic-right", "basic-high-left", "basic-high-right"} <= set(listing["missions"])
     assert listing["notes"]["empty"] == "always branch left · normal speed"
     assert listing["notes"]["basic-high-right"] == "always branch right · HIGH zones (markers 2→1)"
-    assert client.post("/api/line/mission", json={"name": "line-a", "destination": "MRU2"}).status_code == 200
+    assert client.post("/api/line/mission", json={"name": "basic-right"}).status_code == 200
     assert client.post("/api/line/clear").status_code == 200
-    assert stub.calls == [("line_mission", ("line-a", "MRU2")), ("line_clear", ())]
+    assert stub.calls == [("line_mission", ("basic-right",)), ("line_clear", ())]
 
 
 def test_run_has_no_arm_button_and_no_arm_api(tmp_path):
@@ -669,15 +623,15 @@ def test_run_has_no_arm_button_and_no_arm_api(tmp_path):
 
 
 def test_run_picks_by_tiles_and_keeps_the_follower_beside_the_rail(tmp_path):
-    """2026-10-24: missions and destinations are touch tiles (no drop-down on the HMI), Set job
+    """2026-10-24: missions are touch tiles (no drop-down on the HMI), Set job
     and Clear sit on top, and the follower readout renders inside the rail, before the log."""
     client, _ = _product_app("tape", tmp_path)
     page = client.get("/run").get_data(as_text=True)
     assert "<select" not in page
-    assert 'id="lt-mission" class="pick-grid"' in page and 'id="lt-dest" class="pick-grid small"' in page
+    assert 'id="lt-mission" class="pick-grid"' in page and 'id="lt-dest"' not in page
     assert page.index('id="btn-line-select"') < page.index('id="lt-mission"')
     rail = page[page.index('id="telemetry"'):page.index('id="log"')]
-    assert 'id="follower"' in rail and 'id="lt-state"' in rail and 'id="rf-last"' in rail
+    assert 'id="follower"' in rail and 'id="lt-state"' in rail and 'id="line-track"' in rail
     assert 'id="follower"' not in client.get("/manual").get_data(as_text=True)
 
 
@@ -783,28 +737,6 @@ def test_the_drive_fault_code_and_detail_reach_the_state():
     assert (a._drives["fault_code"], a._drives["fault_detail"]) == ("", "")
 
 
-def test_a_disabled_rfid_reader_is_hidden_not_shown_as_link_down(tmp_path):
-    """Owner 2026-11-16: RFID not used (rfid.enabled false on both units). The strip keeps its
-    ids (the scripts look them up) but is hidden; enabled, nothing changes."""
-    maps = tmp_path / "maps"
-    maps.mkdir()
-    for enabled in (False, True):
-        app = create_app(Stub(merged()), str(maps), state_dir=str(tmp_path / "state"), rfid_enabled=enabled)
-        client = app.test_client()
-        for page in ("/manual", "/run"):
-            body = client.get(page).get_data(as_text=True)
-            strip = re.search(r'<div class="lt-rfid"[^>]*>', body).group(0)
-            assert ("hidden" in strip) == (not enabled), (page, enabled)
-            assert 'id="rf-status"' in body and 'id="rf-tags"' in body
-    # no override: the profile's flag (conftest pins agv-01, whose reader is off)
-    from agv_core import config
-
-    body = app_for(merged(), tmp_path)[0].get("/manual").get_data(as_text=True)
-    assert ("hidden" in re.search(r'<div class="lt-rfid"[^>]*>', body).group(0)) == (not config.RFID_ENABLED)
-    js = (Path(__file__).resolve().parents[1] / "amr_web" / "static" / "linetrack.js").read_text("utf-8")
-    assert "if (!box || box.hidden) return;" in js, "rfidTags must leave a hidden strip alone"
-
-
 def test_supply_and_temperature_chips_sit_beside_net_on_every_page(tmp_path):
     client, _ = app_for(merged(), tmp_path)
     for page in ("/home", "/alarms", "/manual"):
@@ -843,7 +775,7 @@ def test_the_adapter_keeps_the_marker_status_and_the_last_markers():
     a = ad.RosAdapter.__new__(ad.RosAdapter)
     a._lock = threading.Lock()
     a._marker, a._marker_t, a._marker_gen = None, 0.0, None
-    a._marker_reads = collections.deque(maxlen=ad.RFID_RECENT)
+    a._marker_reads = collections.deque(maxlen=ad.MARKERS_RECENT)
     clock = [100.0]
     a._now = lambda: clock[0]
 

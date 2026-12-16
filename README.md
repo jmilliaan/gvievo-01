@@ -2,8 +2,8 @@
 
 Control software for a 150 kg differential-drive vehicle. Two Oriental Motor
 BLV-R drivers in CiA 402 Profile Velocity mode share one `can0` with a SICK MLS
-magnetic line sensor (track reading and IMU); a SICK nanoScan3 safety scanner,
-a Chafon RFID reader and a Modbus I/O island sit on Ethernet. The vehicle runs
+magnetic line sensor (track reading and IMU); a SICK nanoScan3 safety scanner
+and a Modbus I/O island sit on Ethernet (RFID removed 2026-12-16). The vehicle runs
 as one systemd unit, `amr.service`: a supervisor, the hardware nodes, a web UI
 on port 5001, and one *mode layer* at a time.
 
@@ -126,7 +126,7 @@ agv_core/          The vehicle library. No ROS, no Flask, no web tier.
   ownerlock.py       The can/dio owner locks (fcntl); one owner per device.
   alarms.py, mission.py, paths.py, se2.py, fsio.py, fsutil.py, disk.py,
   panel.py, canmon.py, events.py, blindrun.py, lidarframe.py
-  drivers/           dio.py (Modbus I/O island), rfid.py (Chafon reader)
+  drivers/           dio.py (Modbus I/O island)
   drivers/canbus/    CANopen decoders, the write deny-list (guard.py), RPDO
                      setup, and the bench tools listed above.
 
@@ -280,25 +280,18 @@ move in the profile.
 
 ## Known gaps
 
-- **Tracked jobs are sim-tested only** (2026-10-08): the mission is the site's RFID
-  tag table (`missions/line-a.json`, schema in `agv_core/mission.py`) - Home, an
-  always-stop, destination stops (MRU1-4) and a track-end U-turn; speed comes from the MLS
-  marker pairs (`high_zone`), not RFID (2026-10-09).
-  The job (mission + destination) is set on Run; the vehicle may start anywhere
-  on the line, then the physical Start runs it. Tag ids `0010`... are assumed to be what the RFID
-  panel shows; stop positions, the 2 s speed change, the tape-end overshoot and the
-  pivot reacquisition angle are settled on the floor.
+- **Tape missions are a branch rule and a speed rule only** (schema v3, `agv_core/mission.py`,
+  2026-12-16: RFID and its tag table removed). Stops and destinations are site-mission trips,
+  driven by position. A tape mission without a marker run ends where a person stops it or
+  at the tape end; speed comes from the MLS marker pairs (`high_zone`).
 - **No floor run of the tape follower yet** (LINE acceptance section 4).
 - **0.90 m/s (tracked HIGH, agv-01; 0.85 before 2026-11-17) runs with no software gate,
   unvalidated** (operator decision 2026-10-08, manuals/tracked-speed-plan-1-no-slam.md D2;
   raised to 2850 r/min by the owner 2026-11-17): the nanoScan3 field set
   (`lidar.zones_validated` false) and the STO stopping distance from 0.90 m/s
   are a floor check before the first HIGH run. There is no FX3 encoder speed monitoring
-  yet. HIGH needs a mission `high_zone` (MLS outer/inner marker codes); `line-a` carries one
-  (codes 2/1), so HIGH runs wherever those marker pairs are laid.
+  yet. HIGH needs a mission `high_zone` (MLS outer/inner marker codes); `basic-high-*` carry
+  one (codes 2/1), so HIGH runs wherever those marker pairs are laid.
 - **`6064h` scaling is unverified** beyond the commissioning runs.
 - **Backlash is unmeasured.** The encoders are motor-side of a 30:1 gearhead.
-- **RFID reader is still on the US region (902.75–927.25 MHz)** and every read so far reports channel 0;
-  Indonesia permits 920–923 MHz. Protocol is captured and CRC-verified (2026-10-08). The 0x0050
-  heartbeat ships off (`rfid.heartbeat_s` 0) until a bench run shows it does not disturb streaming.
 - MEXE02 load inertia is still `0: Small (2×)`; should be `1: Medium (7.5×)`.

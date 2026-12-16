@@ -3,7 +3,7 @@
 SiteRun is a TapeRun (same surface for FollowJob: scan, steer, advance, stop, uturn_req and the
 U-turn calls, speed, events, fault), so the job's measured stop, U-turn pivot, kink pivot,
 post-U-turn search, holds and pre-move warning are the ones every run uses. What changes is
-WHO decides: not RFID tags or marker strips, but the distance S along the trip's route
+WHO decides: not marker strips, but the distance S along the trip's route
 (amr_line.trip_route) from the locator, handed in each tick (locate()).
 
     stop       at S_stop - stop_distance_m: the measured stop over what is left (F1, F2), at any
@@ -128,7 +128,7 @@ UTURN_NEAR_M = 0.5
 
 class SiteRun(TapeRun):
     def __init__(self, site, trip, route, params, stop_distance_m=None, zones=None, order_id=""):
-        super().__init__(None)                      # no tags, no marker zone, no marker run
+        super().__init__(None)                      # no marker zone, no marker run
         self.site, self.trip, self.route, self.p = site, trip, route, params
         # RELEASE zones (contract v1.6 section 13): only on a station order (zones and order_id given);
         # local trips never ask (owner, F). zc is the job's ZoneClient: it outlives this trip.
@@ -219,14 +219,6 @@ class SiteRun(TapeRun):
             self._decide(f"HOLD {cause}: {why}", WARN)
 
     # -- surface FollowJob reads -----------------------------------------------------------
-    @property
-    def needs_link(self):
-        return False
-
-    @property
-    def active(self):
-        return True
-
     @property
     def cruise_rpm(self):
         return self._ceiling
@@ -343,8 +335,7 @@ class SiteRun(TapeRun):
                      WARN if missed else INFO)
 
     # -- the tick ------------------------------------------------------------------------------
-    def depart(self, now, rfid, resumed_tag=None):
-        self.sync(rfid)
+    def depart(self, now, resumed_tag=None):
         st = self.stop
         if st is not None and st.get("role") in ("station", "attach"):
             self.trip.serve(st["tag"])
@@ -356,8 +347,7 @@ class SiteRun(TapeRun):
         if nxt is not None:
             self.events.append((INFO, f"next: {nxt['kind']} {nxt['id']} at S {nxt['S']:.2f} m"))
 
-    def scan(self, now, rfid, driving, follower):
-        self.sync(rfid)
+    def scan(self, now, driving, follower):
         self._now = now
         self._zone_tick()
         loc = self.loc or {}
@@ -372,18 +362,17 @@ class SiteRun(TapeRun):
                                  f"{loc['wrong_node']}", WARN)
             else:
                 self.fault = f"{wb}; MANUAL, jog back to the junction, Reset, Start"
-                return []
+                return
         self._speed()
         if driving and self.stop is None and self.uturn_req is None and self.hold_req is None:
             self._order_check()
             if self.fault is None:
                 self._events(follower)
-        return []
 
-    def steer(self, sensor, tags, followed_mm):
+    def steer(self, sensor, followed_mm):
         s = sensor or {}
         self._multi_now = s.get("nlcp") in branch.MULTI_NLCP
-        out = super().steer(sensor, tags, followed_mm)
+        out = super().steer(sensor, followed_mm)
         e = self._armed
         if e is not None and ("then" in e or "after" in e) and self.fault is None:
             self._chain_tick(e, s.get("nlcp"), s.get("tracks"))

@@ -1,7 +1,7 @@
 """The marker stream's cursor (manuals/mls-marker-plan.md 6, 2026-10-09).
 
 Pure. The node keeps /amr/line_marker as a snapshot - the latest status and the recent
-events of the current generation - in the same shape as the RFID encounter stream:
+events of the current generation:
 
     {"ok": bool, "status": str, "generation": int, "base": int,
      "encounters": [(seq, code, direction, lcp2_mm, line_good), ...]}

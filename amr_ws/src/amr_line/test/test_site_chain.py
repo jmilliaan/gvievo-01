@@ -119,10 +119,10 @@ def drive(readings=READINGS, bias=0.0, sigma=0.03, until=2.2):
         _o, nlcp, tracks = readings[k] if readings[0][0] <= o <= readings[-1][0] + STEP_M else (o, 2, [0])
         run.locate({"route": r.ident, "started": True, "S": S + bias, "sigma": sigma, "lost": ""}, 0.0)
         run.advance(STEP_M)
-        run.scan(0.0, None, True, None)
+        run.scan(0.0, True, None)
         if run.fault is not None:
             break
-        choice, _high = run.steer(sensor(tracks, nlcp), [], followed)
+        choice, _high = run.steer(sensor(tracks, nlcp), followed)
         pick = branch.select_track(sensor(tracks, nlcp)["tracks"], choice, vehicle.BRANCH_POSITIVE_IS_LEFT,
                                    followed)
         if pick is not None:

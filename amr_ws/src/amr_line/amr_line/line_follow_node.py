@@ -1,7 +1,7 @@
 """line_follow_node (dual-product plan, Increment 1): magnetic-tape following.
 
     /amr/line/clear      Trigger            abort a running follow (back to IDLE)
-    /amr/line/mission    SelectMission      the next run's job: mission + destination
+    /amr/line/mission    SelectMission      the next run's job: the mission
     /amr/line_state      LineState          latched, on change + 1 Hz
     /amr/line_cmd        Twist              body command while following,
                                             to the mux's LINE source
@@ -75,7 +75,6 @@ from amr_interfaces.msg import (
     ModeState,
     MuxState,
     PanelState,
-    StationDetection,
     WheelStates,
 )
 from amr_interfaces.srv import LineTeach, SelectMission
@@ -85,7 +84,6 @@ from amr_line import (
     flight_recorder,
     home_combo,
     position_confirm,
-    rfid_intake,
     runtime,
     tape_health,
     tick_rate,
@@ -148,7 +146,6 @@ class LineFollowNode(LeanNode):
         self.declare_parameter("field_source", "scanner")
         self.declare_parameter("field_fresh_s", vehicle_config.FRESH_FIELD_S)  # /output_paths: every scan
         # Mission engine inputs (2026-10-02)
-        self.declare_parameter("rfid_fresh_s", 1.5)  # heartbeat is 2 Hz
         self.declare_parameter("wheels_fresh_s", 0.1)
         self.declare_parameter("still_wheel_rad_s", 0.02)
         # Speed engine inputs (tracked-speed-plan-1, 2026-10-08): the curve guard's yaw
@@ -231,10 +228,7 @@ class LineFollowNode(LeanNode):
         self._field_t: float | None = None     # ...and when it arrived (monotonic)
         self._t_last = time.monotonic()
         self._published_zero = True
-        # RFID: the encounter stream rebuilt as the driver's snapshot shape.
-        self.rfid_fresh = float(self.get_parameter("rfid_fresh_s").value)
-        self.rfid_in = rfid_intake.RfidIntake(self.rfid_fresh)
-        # MLS markers (mls-marker-plan 6): the same snapshot shape, rebuilt from /amr/line_marker.
+        # MLS markers (mls-marker-plan 6): the snapshot shape, rebuilt from /amr/line_marker.
         self._marker_t: float | None = None
         self._marker_status = {"ok": False, "status": "no marker data", "generation": None, "base": 0}
         self._marker_events: collections.deque = collections.deque(maxlen=64)
@@ -257,8 +251,7 @@ class LineFollowNode(LeanNode):
         self.create_subscription(ControlLease, "/amr/control_lease", self._on_lease, RELIABLE_1)
         self.create_subscription(ModeState, "/amr/mode_state", self._on_mode, LATCHED)
         self.create_subscription(DriveStatus, "/drives/status", self._on_drives, RELIABLE_1)
-        # Every RFID encounter and every marker is a message; a replay is never new.
-        self.create_subscription(StationDetection, "/amr/rfid", self._on_rfid, EVENT_STREAM)
+        # Every marker is a message; a replay is never new.
         self.create_subscription(MarkerEvent, "/amr/line_marker", self._on_marker, EVENT_STREAM)
         self.create_subscription(WheelStates, "/wheel_states", self._on_wheels, SENSOR)
         # /imu/data is subscribed in _rate_tick, outside IDLE/DONE/FAULT only (WP-C6).
@@ -777,11 +770,6 @@ class LineFollowNode(LeanNode):
             return
         self._lease, self._lease_t = m, time.monotonic()
 
-    def _on_rfid(self, m: StationDetection) -> None:
-        self.rfid_in.on_message(time.monotonic(), bool(m.heartbeat), str(m.rfid_tag), m.encounter_seq,
-                                m.generation, bool(m.comms_ok), float(m.tag_age_s),
-                                bool(getattr(m, "work_mode_mismatch", False)))
-
     def _on_marker(self, m: MarkerEvent) -> None:
         gen = int(m.generation)
         st = self._marker_status
@@ -806,10 +794,6 @@ class LineFollowNode(LeanNode):
             st["ok"], st["status"] = False, "no marker data"
         st["encounters"] = list(self._marker_events)
         return st
-
-    def _rfid(self, now: float) -> dict:
-        """agv_core.drivers.rfid snapshot shape. A silent node is a link that is down."""
-        return self.rfid_in.snapshot(now)
 
     def _on_wheels(self, m: WheelStates) -> None:
         self._wheels, self._wheels_t = m, time.monotonic()
@@ -958,7 +942,6 @@ class LineFollowNode(LeanNode):
             # A stale report says nothing about the link: "" and None are "unknown".
             drive_link=self._drive_link if self._drives_fresh(now) else "",
             drives_operational=self._drives_operational if self._drives_fresh(now) else None,
-            rfid=self._rfid(now),
             markers=self._markers(now),
             counts=counts,
             counts_per_rev=per_rev,
@@ -1026,7 +1009,7 @@ class LineFollowNode(LeanNode):
         except mission.MissionError as e:
             res.ok, res.message = False, f"mission {name!r} refused: {e}"
         else:
-            res.ok, res.message = self.job.set_mission(doc, (req.destination or "").strip())
+            res.ok, res.message = self.job.set_mission(doc)
         self.get_logger().info(f"mission: {res.message}")
         self._publish_state()
         return res

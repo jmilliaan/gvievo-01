@@ -24,7 +24,7 @@ mux and the follower read fake_output_paths' /output_paths instead of assuming t
   stale panel      fake_panel ~/invalid and ~/mute: the rows and the hold name the panel
   silent drive     fake_base ~/drive_silent: DRIVE_SILENT (power cycle), no DRIVES_NOT_READY
 Not here: the IMU drop (its operator row is drive_node's DeviceHealth mls_gyro, hardware only;
-LINE falls back to the wheels' yaw by design) and the RFID drop (decision 23: RFID not used).
+LINE falls back to the wheels' yaw by design).
 Run once per milestone, sequentially, never while amr.service runs (port 5001, the CAN bus).
 """
 
@@ -204,8 +204,8 @@ class Probe:
         """LINE, plain line following, AUTO, physical Start -> RUNNING with the wheels turning."""
         self.wait(lambda: self.mode is not None and self.mode.mode == LINE_MODE, 90, "LINE mode")
         self.wait_line(LineState.IDLE, 10, "line layer IDLE")
-        r = self.call("mission", SelectMission.Request(name="none", destination=""))
-        assert r.ok, r.message  # plain line following: no site trip, no RFID tags needed
+        r = self.call("mission", SelectMission.Request(name="none"))
+        assert r.ok, r.message  # plain line following: no site trip
         self.hook("auto", True)
         time.sleep(0.5)
         self.call("start")

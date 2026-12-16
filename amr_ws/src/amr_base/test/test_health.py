@@ -29,7 +29,7 @@ def test_the_names_are_wire_s_tables_in_order():
     assert tuple(wire.HEALTH_DEVICE_NAMES[i] for i in range(len(wire.HEALTH_DEVICE_NAMES))) == health.DEVICES
     assert tuple(wire.HEALTH_STATE_NAMES[i] for i in range(len(wire.HEALTH_STATE_NAMES))) == health.STATES
     assert set(health.OWNER) == set(health.LOST_CODE) == set(health.DEVICES)
-    assert "rfid" not in health.DEVICES and not any("bms" in d for d in health.DEVICES)  # decisions 23, 16
+    assert "rfid" not in health.DEVICES and not any("bms" in d for d in health.DEVICES)  # RFID removed; 16
 
 
 def test_every_code_health_can_raise_has_a_catalogue_row():

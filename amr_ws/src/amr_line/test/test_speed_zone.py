@@ -8,7 +8,7 @@ plus the corner passes with shared codes (inner marker 1, outer marker 2).
 import pytest  # noqa: E402
 from amr_line.speed_zone import ARMED, HIGH, NORMAL, CurveGuard, SpeedZone  # noqa: E402
 
-INNER, OUTER = 1, 2  # MLS marker codes as in line-a (2026-10-09; RFID 0040/0060 before)
+INNER, OUTER = 1, 2  # MLS marker codes of the zone pair (2026-10-09)
 CFG = {"inner": INNER, "outer": OUTER, "arm_m": 0.65, "spacing_m": 0.5}
 RPM_PER_MPS, DRIVE_DECEL = 3183.1, 3200.0
 
@@ -149,7 +149,7 @@ def test_a_full_corner_pass_with_shared_ids():
 
 
 def interleave(z, first, second, overlap_m=0.3, step=0.02):
-    """Both codes reported alternately while the vehicle moves (a worst case kept from RFID)."""
+    """Both codes reported alternately while the vehicle moves."""
     z.cue(first)
     z.travel(0.5)
     z.cue(second)

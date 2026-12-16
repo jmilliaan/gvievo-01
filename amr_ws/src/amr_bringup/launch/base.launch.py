@@ -19,8 +19,7 @@ every base, respawning and optional. The black box (WP-P6, amr_bringup.blackbox)
 blackbox:=true (env AMR_BLACKBOX, default off until the owner's pidstat check): a snapshot-mode
 `ros2 bag record` (node amr_blackbox) plus its trigger, both respawning, neither required.
 
-The RFID reader starts only with the profile's rfid.enabled (decision 23, 2026-11-16:
-RFID is not used; false on both units). Every node here passes
+Every node here passes
 --disable-external-lib-logs (launch_helpers.quiet_logs, WP-P4): its output="screen"
 already reaches logs/base.log, so it writes no second copy under ~/.ros/log.
 
@@ -127,28 +126,13 @@ def _compose(context):
             actions.append(include("amr_bringup", "scanner.launch.py"))
         if rear_scanner:
             # The rear lidar (station plan P4): set at P8, not by the switch. Only trolley_node reads
-            # it: no costmap, AMCL or mux. Optional and respawning, like the RFID reader.
+            # it: no costmap, AMCL or mux. Optional and respawning.
             actions.append(include("amr_bringup", "rear_scanner.launch.py"))
             actions.append(
                 Node(
                     package="amr_base",
                     executable="trolley_node",
                     name="trolley_node",
-                    output="screen",
-                    **quiet_logs(),
-                    respawn=True,
-                    respawn_delay=5.0,
-                )
-            )
-        # RFID reader (2026-10-02): optional - a missing reader leaves plain line
-        # following and SLAM untouched; respawns so a late cable recovers by itself.
-        # Only when the profile enables it (decision 23: not used; false on both units).
-        if config.RFID_ENABLED:
-            actions.append(
-                Node(
-                    package="amr_base",
-                    executable="rfid_node",
-                    name="rfid_node",
                     output="screen",
                     **quiet_logs(),
                     respawn=True,

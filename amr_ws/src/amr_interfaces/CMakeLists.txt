@@ -11,7 +11,6 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/WheelVelocities.msg"
   "msg/WheelStates.msg"
   "msg/DriveStatus.msg"
-  "msg/StationDetection.msg"
   "msg/MappingState.msg"
   "msg/LocalizationState.msg"
   "msg/MotionPermit.msg"
