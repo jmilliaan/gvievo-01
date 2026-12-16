@@ -15,7 +15,7 @@ tape_loc.live; with tape_loc.live the site mission is the job and trips drive fr
 (amr_line.site_run).
 
 With station.enabled only (manuals/station-call-plan.md), and none of it created otherwise:
-    /amr/line/order        LineTeach    the MQTT bridge's depart / cancel; latches one request
+    /amr/line/order        LineTeach    the MQTT bridge's depart / cancel / end; latches one request
     /amr/line/order_state  OrderState   latched, on change + 1 Hz
     /amr/rear/trolley      TrolleyState (in) the rear lidar; older than the field's freshness = unknown
 
@@ -245,6 +245,7 @@ class LineFollowNode(LeanNode):
         self._imu_t: float | None = None
         self._imu_sub = None  # only while the job may drive (tick_rate.imu_wanted)
         self._mux_scale = 1.0
+        self._mux_cmd = False  # the mux commands a wheel, whatever the source
         self._mux_t: float | None = None
 
         self.create_subscription(LineTrack, "/amr/line_track", self._on_track, SENSOR)
@@ -498,6 +499,8 @@ class LineFollowNode(LeanNode):
             res.ok, res.message = self.job.order_request(parts[0], parts[1])
         elif action == "cancel" and len(parts) == 2:
             res.ok, res.message = self.job.order_cancel(parts[0], parts[1])
+        elif action == "end" and len(parts) == 2:
+            res.ok, res.message = self.job.order_cancel(parts[0], parts[1], end_trip=True)
         elif action == "zone" and parts == ["link", "up"]:
             # The bridge's heartbeat while its MQTT link is up (contract v1.6 13.6). Not logged: 1 Hz.
             res.ok, res.message = self.job.zone_link(time.monotonic())
@@ -506,6 +509,7 @@ class LineFollowNode(LeanNode):
             res.ok, res.message = self.job.zone_response(parts[0], parts[1])     # 13.3, 13.7
         else:
             res.ok, res.message = False, ("order: depart <orderId> <machine> | cancel <orderId> <actionId> | "
+                                          "end <orderId> <actionId> | "
                                           "zone <requestId> <grantType> | zone link up")
         if res.ok:
             self._wake()  # the job acts on it in the next tick: <= one fast period away (WP-C6)
@@ -794,6 +798,7 @@ class LineFollowNode(LeanNode):
 
     def _on_mux(self, m: MuxState) -> None:
         self._mux_scale, self._mux_t = float(m.speed_scale), time.monotonic()
+        self._mux_cmd = bool(m.left_rad_s or m.right_rad_s)
 
     def _wheel_twist(self, now: float):
         """(v, wz) of a FRESH, valid /wheel_states from the drives' own velocities (606Ch), or
@@ -936,6 +941,7 @@ class LineFollowNode(LeanNode):
             counts=counts,
             counts_per_rev=per_rev,
             wheels_still=still,
+            wheels_commanded=bool(self._mux_cmd and now - self._mux_t <= self.mux_fresh),
             yaw_rate=yaw,
             curve_yaw_rate=curve_yaw,
             v_meas=v_meas,

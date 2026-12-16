@@ -143,3 +143,23 @@ def test_a_new_process_is_row_2():
         and call_state(b, ORDER_ID, shown=True) == "Aborted"
         and call_state(b, ORDER_ID, False) == "QUEUED"
     )
+
+
+def test_an_end_trip_reads_as_aborted_and_never_as_a_cancelled_departure():
+    """cancelOrder with endTrip (owner, 2026-12-16), as the station sees it."""
+    w = settled()
+    w.order(ORDER_ID)
+    parked_at(w, "ATT")
+    w.still = True
+    before = body(w)["lastNodeSequenceId"]
+    w.job.order_cancel(ORDER_ID, "end-O1-1", end_trip=True)
+    w.tick()
+    b = body(w)
+    assert b["nodeStates"] == [] and b["edgeStates"] == [] and b["lastNodeSequenceId"] == before == 2
+    assert call_state(b, ORDER_ID, True) == "Aborted"
+    errors = {e["errorType"]: e for e in b["errors"]}
+    assert "DEPARTURE_CANCELLED" not in errors
+    assert errors["TRIP_ABORTED"]["errorDescription"] == "ended from the station"
+    ref = {"referenceKey": "orderId", "referenceValue": ORDER_ID}
+    assert ref in errors["TRIP_ABORTED"]["errorReferences"]
+    assert {a["actionStatus"] for a in b["actionStates"]} <= {"FINISHED", "FAILED"}

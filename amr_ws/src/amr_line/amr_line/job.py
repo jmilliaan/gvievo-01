@@ -261,6 +261,7 @@ class Inputs:
     counts: tuple | None = None      # (left, right) 6064h from /wheel_states, driver terms
     counts_per_rev: float = 0.0      # /wheel_states counts_per_wheel_rev; 0 = unknown
     wheels_still: bool = False       # both wheels below the stillness threshold, fresh
+    wheels_commanded: bool = False   # the mux has a wheel command out, from any source (a jog too)
     # tracked-speed-plan-1 (2026-10-08). None = not fresh. HIGH needs both: the curve
     # guard's inputs. yaw from the gyro (odometry when the gyro is stale), v from odometry.
     yaw_rate: float | None = None    # rad/s, vehicle frame
@@ -334,7 +335,7 @@ class FollowJob:
         self.order_torque_wait_s = max(self.premove_s, float(order_torque_wait_s))
         self.order = None           # order.OrderRun: the current or last accepted order
         self._order_req = None      # one request, for one tick. Read only in _order_take
-        self._cancel_req = None     # (order id, action id), for one tick
+        self._cancel_req = None     # (order id, action id, end the trip), for one tick
         self._settle = order.Settle(settle_s)
         self._holdoff_until = 0.0
         self._torque_latched = False
@@ -1325,6 +1326,11 @@ class FollowJob:
                 self._premove_cancel("Reset")
             self.reason = "held (estop): Reset seen; press Start to continue"
             return 0.0, 0.0
+        if i.reset_edge and self.state == IDLE and self._zone_lost:
+            # The trip was ended (station, Run page) while stopped on a revoked zone: 13.7 keeps the
+            # REVOKED entry until an operator Reset, and this is it.
+            self.zones.operator_reset()
+            self._zone_lost = ""
         # D1 (owner 2026-12-09): a Reset during a trip never ends it. Contract 13.7 keeps one case: in a
         # `traffic` hold (REJECTED, ZONE_RELEASE_LOST) the operator Reset still ends the trip.
         traffic_hold = self.state == HOLD and self.hold_cause == "traffic"
@@ -1625,6 +1631,8 @@ class FollowJob:
             return False, "no zone is held"
         if self.calling:
             self._settle.restart(self._now)
+        if self._zone_lost in done:
+            self._zone_lost = ""
         for rid in done:
             self.station_events.append(("ZONE_RELEASED", f"zone released by the operator ({rid})"))
         return True, f"released {', '.join(done)}: make sure the AGV and its trolleys are clear of it"
@@ -2094,11 +2102,12 @@ class FollowJob:
         self._order_req = order.OrderRequest(str(order_id), str(machine))
         return True, "taken"
 
-    def order_cancel(self, order_id, action_id):
-        """The bridge's `cancel`. Latches one cancel; the result appears in order_snapshot()."""
+    def order_cancel(self, order_id, action_id, end_trip=False):
+        """The bridge's `cancel`, or with end_trip its `end`. Latches one; the result appears in
+        order_snapshot()."""
         if not self.calling:
             return False, "calling is off"
-        self._cancel_req = (str(order_id), str(action_id))
+        self._cancel_req = (str(order_id), str(action_id), bool(end_trip))
         return True, "taken"
 
     def at_home_pressed(self):
@@ -2197,7 +2206,7 @@ class FollowJob:
         if self._home_confirm_needed():
             out.append(order.TROLLEY_NOT_CONFIRMED)
         if self.calling and self.zones is not None:
-            if self.zones.restored():
+            if self.zones.restored() or self._zone_lost:
                 out.append(order.ZONE_HELD)             # 13.6: held from before a restart
             if not self._zones_present(i.now):
                 out.append(order.ZONES_MISSING)         # no CLUSTER polygon: fail closed
@@ -2345,7 +2354,8 @@ class FollowJob:
 
     def _order_abort(self, why):
         """_trip_abort with an order on it. Not departed is a cancelled warning (plan 4.5 R1)."""
-        reason = {"reset": "RESET", "cleared": "CLEARED"}.get(why) or self._order_cause()
+        reason = {"reset": "RESET", "cleared": "CLEARED",
+                  order.ENDED_BY_STATION: "STATION"}.get(why) or self._order_cause()
         if self.order.live_in_warning:
             self._order_cancelled(reason, why)
             return
@@ -2355,14 +2365,18 @@ class FollowJob:
         self.station_events.append(("ORDER_ABORTED", f"station order {o.order_id} aborted: {why}"))
 
     def _order_cancel_tick(self):
-        """cancelOrder: only while the warning runs. It is not a stop command: stopping is physical."""
+        """cancelOrder: only while the warning runs; with endTrip, only while the AGV stands still on a
+        trip. It is not a stop command: stopping is physical."""
         if self._cancel_req is None:
             return
-        (order_id, action_id), self._cancel_req = self._cancel_req, None
+        (order_id, action_id, end_trip), self._cancel_req = self._cancel_req, None
         o = self.order
         status, error = "FAILED", order.NO_ORDER_TO_CANCEL
         if o is not None and o.active and o.order_id == order_id:
-            if o.departed:
+            if end_trip:
+                error = self._order_end_trip()
+                status = "FAILED" if error else "FINISHED"
+            elif o.departed:
                 error = order.CANCEL_REFUSED
             elif self.state == ARMED and self._premove["kind"] == "start":
                 back_state, back_cause, _ = self._premove["back"]
@@ -2377,6 +2391,32 @@ class FollowJob:
                 status, error = "FINISHED", ""
         r = self.cancel_result
         self.cancel_result = {"seq": r["seq"] + 1, "action_id": action_id, "status": status, "error": error}
+
+    def _order_end_trip(self):
+        """cancelOrder with endTrip (owner, 2026-12-16): end the order of an AGV that stands still. "" when
+        ended, else the refusal. It only ever ends: no path here arms, resumes or commands anything.
+
+        Standing still is proven, not assumed: no warning and no run, no wheel command out, and fresh
+        wheel feedback below the threshold. Feedback that is missing or stale is refused as MOVING too.
+        An ended trip is TRIP_ABORTED, never DEPARTURE_CANCELLED: the station reads that as "never
+        moved" and frees Z1. A zone grant stays (13.5), as for every early end."""
+        i = self._i
+        if self.state in (ARMED, RUNNING) or i.wheels_commanded or not i.wheels_still:
+            return order.CANCEL_REFUSED_MOVING
+        if self.trip is None or not self.order.departed:
+            return order.NO_ORDER_TO_CANCEL     # a FAULT in the home warning: this tick ends that order
+        if self.state == FAULT:
+            self._trip_abort(order.ENDED_BY_STATION)    # the fault and its reason stay
+        else:
+            self.clear(why=order.ENDED_BY_STATION)
+            self.reason = f"trip {order.ENDED_BY_STATION}: bring the AGV to {self.site['HOME']}, then At home"
+        # Wherever it stands, also within HOME's tolerance: a person must set At home before any order.
+        self._home_base, self._home_pending = None, False
+        # What is hitched is unknown: with no rear scanner, "trolleys off" at HOME as after any trip.
+        self.payload.trip_ended(f"trip {order.ENDED_BY_STATION}")
+        if self.zones is not None:
+            self.zones.orphan()     # a grant it still holds reads as after a restart: ZONE_HELD, 13.6
+        return ""
 
     def _start_interlock(self, i: Inputs):
         """What the rear lidar says about a START at this stop: "" or the refused reason."""

@@ -60,7 +60,7 @@ class StateView:
     protective_clear: bool = False
     refusal: dict | None = None  # the bridge's one slot: {type, order_id, reason}
     instant_states: tuple = ()  # [{actionId, actionType, actionStatus}]
-    instant_errors: tuple = ()  # [{errorType, actionId, orderId}]
+    instant_errors: tuple = ()  # [{errorType, actionId, orderId[, reason]}]
     emergency: int | None = None  # PanelState.emergency of a fresh, valid panel image; None = unknown
     zone_requests: tuple | None = None  # contract v1.6 13.2; None: not zone-capable, the key is left out
     zone_error: tuple = ("", "")  # (errorType, requestId): ZONE_REQUEST_REJECTED / ZONE_RELEASE_LOST
@@ -187,6 +187,8 @@ def _errors(v: StateView, site) -> list:
         refs = [("actionId", e["actionId"])]
         if e["errorType"] != "INVALID_INSTANT_ACTION":
             refs.append(("orderId", e.get("orderId", "")))
+        if e.get("reason"):
+            refs.append(("reason", e["reason"]))
         out.append({"errorType": e["errorType"], "errorLevel": "WARNING", "errorReferences": _ref(*refs)})
     return out
 

@@ -56,6 +56,47 @@ def test_a_cancel_acts_once_per_action_id():
     assert c.instant[0]["actionStatus"] == "RUNNING"
 
 
+def end_trip(value="true"):
+    a = cancel("end-O1-1797412345678")
+    a["actionParameters"].append({"key": "endTrip", "value": value})
+    return a
+
+
+def test_end_trip_is_its_own_verb_once_per_action_id():
+    c = core()
+    assert c.on_instant(msg(end_trip()), False) == [("end", "O1", "end-O1-1797412345678")]
+    assert c.on_instant(msg(end_trip()), False) == [], "the 2 s resend"
+    assert c.on_instant(msg({**end_trip(), "actionId": "end-O1-2"}), False) == [("end", "O1", "end-O1-2")]
+
+
+def test_the_briefs_own_message_for_a_pair():
+    c, o = core(), "MRU1+MRU4-20261216T160701"
+    a = {"actionId": f"end-{o}-1797412345678", "actionType": "cancelOrder", "blockingType": "NONE",
+         "actionParameters": [{"key": "orderId", "value": o}, {"key": "endTrip", "value": "true"}]}
+    assert c.on_instant(msg(a), False) == [("end", o, a["actionId"])]
+
+
+@pytest.mark.parametrize("value", ["false", "TRUE", "", True, None])
+def test_any_other_end_trip_value_is_invalid_and_never_a_plain_cancel(value):
+    c = core()
+    assert c.on_instant(msg(end_trip(value)), False) == []
+    assert c.instant_errors[0]["errorType"] == "INVALID_INSTANT_ACTION"
+
+
+def test_a_moving_refusal_carries_the_reason():
+    from amr_station import vda_state
+
+    c = core()
+    c.on_order_state({"order_id": "O1", "active": True, "cancel_seq": 0, "refusal_seq": 0}, 0.5)
+    c.on_instant(msg(end_trip()), False)
+    result(c, 1, "end-O1-1797412345678", "FAILED", "CANCEL_REFUSED MOVING")
+    b = vda_state.build_state(c.view(1.0, mode=7, layer_ready=True, panel_valid=True, panel_auto=True),
+                              contract.site())
+    e = next(e for e in b["errors"] if e["errorType"] == "CANCEL_REFUSED")
+    assert {r["referenceKey"]: r["referenceValue"] for r in e["errorReferences"]} == {
+        "actionId": "end-O1-1797412345678", "orderId": "O1", "reason": "MOVING"}
+
+
 def test_a_retained_instant_action_is_discarded():
     c = core()
     assert c.on_instant(msg(cancel()), True) == [] and c.instant == []

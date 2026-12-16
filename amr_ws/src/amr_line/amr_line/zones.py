@@ -180,8 +180,14 @@ class ZoneClient:
         """requestIds whose zone this AGV holds (GRANTED or REVOKED, not yet dropped)."""
         return [rid for rid, e in self.entries.items() if e["status"] in (GRANTED, REVOKED)]
 
+    def orphan(self):
+        """The trip was ended from the station (contract section 14): a zone still held has no trip, as
+        after a restart. Nothing is released; ZONE_HELD shows until it is."""
+        for rid in self.held():
+            self.entries[rid]["restored"] = True
+
     def restored(self):
-        """Held from before a restart, with no trip: NOT_READY ZONE_HELD (13.6)."""
+        """Held with no trip, from before a restart or an ended trip: NOT_READY ZONE_HELD (13.6, 14)."""
         return [rid for rid, e in self.entries.items() if e["restored"]]
 
     # -- responses (13.3, 13.7) --------------------------------------------------------------
@@ -247,6 +253,8 @@ class ZoneClient:
                 if e["status"] in (GRANTED, REVOKED, REQUESTED) and (e["restored"] or e["home_bound"])]
         for rid in done:
             self._drop(rid, f"zone {self.entries[rid]['zone']} released by the operator ({rid})")
+            if self.error == (RELEASE_LOST_ERROR, rid):
+                self.error = ("", "")
         return done
 
     def operator_reset(self):

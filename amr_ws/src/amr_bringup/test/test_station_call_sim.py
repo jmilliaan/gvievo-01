@@ -133,7 +133,7 @@ class Host(LeanNode):
         res.ok, res.message = (
             self.world.job.order_request(a, b)
             if req.action == "depart"
-            else self.world.job.order_cancel(a, b)
+            else self.world.job.order_cancel(a, b, end_trip=req.action == "end")
         )
         return res
 

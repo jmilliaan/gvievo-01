@@ -17,6 +17,7 @@ Diagrams: `home-traffic-concept.png` (zones, wait and release points) and `home-
 3. New `state.zoneRequests`, new AGV_HOLD cause `traffic`, new errors, and a new `NOT_READY` reason (sections 5, 6 and 13).
 4. AGV 2's order shapes (section 2a).
 5. The broker moves to 192.168.2.250, with ACL lines for `agv2` and `responses` (section 1).
+6. Amendment 1 (owner, 2026-12-16): the station can end the order of an AGV that stands still (section 14).
 
 Every v1.5 order and every v1.5 state field is unchanged, byte for byte.
 
@@ -369,6 +370,53 @@ All at 0.4 m/s, with a 5.4 m train (AGV 1.2 m, two 1.7 m trolleys, 0.4 m bars) a
 |---|---|
 | Leaving ATT (BTU, MRU, ROW3, STU) | 39-42 s |
 | Home-bound, up to parked at HOME | 36-37 s, plus the time to unhitch the trolleys |
+
+## 14. Ending a trip from the station (amendment 1, owner, 2026-12-16)
+
+**Purpose.** When a trip goes wrong at a stop, a person at the station screen can end the AGV's order. **It is
+not a stop command.** It ends the order of an AGV that already stands still. Stopping stays physical.
+
+**Message.** The `cancelOrder` instant action of v1.5 section 9 with one more parameter, `endTrip`, and an
+`actionId` that starts with `end-`:
+
+```json
+{"actionId": "end-MRU1+MRU4-20261216T160701-1797412345678", "actionType": "cancelOrder", "blockingType": "NONE",
+ "actionParameters": [{"key": "orderId", "value": "MRU1+MRU4-20261216T160701"}, {"key": "endTrip", "value": "true"}]}
+```
+
+- The station resends it every 2 s with the same `actionId`, for 6 s at most. The AGV acts once per `actionId`.
+  A new tap has a new `actionId`.
+- The only value of `endTrip` is the string `"true"`. Any other value: `FAILED`, `INVALID_INSTANT_ACTION`, no effect.
+- `cancelOrder` without `endTrip` is unchanged (v1.5 section 9).
+
+| AGV situation | Result |
+|---|---|
+| `orderId` is the active order, and the AGV stands still: waiting at a stop, on hold, or with the selector in MANUAL | `FINISHED`. The order ends as below |
+| `orderId` is the active order, and the wheels turn, the trip is being driven, or the wheel feedback is too old to tell | `FAILED`, `CANCEL_REFUSED` with reference `reason` = `MOVING`. The trip goes on |
+| `orderId` is the active order, and a start warning (horn) runs, at HOME or at any stop | The same: `CANCEL_REFUSED`, `reason` = `MOVING` |
+| No active order, or another `orderId` | `FAILED`, `NO_ORDER_TO_CANCEL` |
+
+The AGV decides "stands still" from its own motion state when it handles the message, not from `driving` in an
+earlier state. A FAULT that ends the order by itself has already reported `TRIP_ABORTED`: the answer is then
+`NO_ORDER_TO_CANCEL`. If the order is still active in FAULT, it ends as below.
+
+**How the order ends.** As an operator ending the trip at the AGV:
+- `nodeStates` and `edgeStates` are empty, unfinished actions are `FAILED`, `lastNodeSequenceId` is unchanged.
+- `errors` has `TRIP_ABORTED` for the order, with the description "ended from the station". **It never has
+  `DEPARTURE_CANCELLED`.**
+- The AGV does not move, and cannot start again by itself. A START press afterwards does not continue the trip.
+- `NOT_READY` has `NOT_AT_HOME` until a person brings the AGV to HOME and presses At home, even if it stopped
+  beside HOME. An AGV with no rear scanner also asks for "trolleys off" at HOME (`TROLLEY_NOT_CONFIRMED`).
+- A fault stays a fault. Ending the order clears no fault and needs no Reset.
+
+**CLUSTER.** Ending the order releases no grant, because the AGV may stand inside the zone. The entry stays in
+`zoneRequests`, and the AGV reports `NOT_READY` `ZONE_HELD` (6.3 now reads: the AGV holds a zone with no trip,
+after a restart or after a trip ended from the station). It goes as after a restart: released by a person on the
+AGV's Run page (13.6), by "trolleys off" at HOME for a home-bound grant (13.5), or by `REVOKED` for a `GRANTED`
+entry (13.7, 13.8). A request not yet granted is withdrawn: it holds nothing.
+
+**Z1 (section 12).** A `FINISHED` `cancelOrder` clears Z1 only when it had no `endTrip`. After an `endTrip` the AGV
+has moved: `TRIP_ABORTED` applies, and if `O:ATT` was not `FINISHED`, Z1 is **held until an operator clears it** (13.8).
 
 ## 10. Not implemented (additions)
 

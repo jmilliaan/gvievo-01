@@ -190,3 +190,22 @@ def test_start_and_reset_held_under_manual_is_at_home(node):
     assert not hasattr(node.tapeloc, "fresh_ready"), "Start alone"
     _buttons(node, False, True, True, reset_edge=True)
     assert node.tapeloc.fresh_ready is node.job.calling, "At home, as the web's"
+
+
+@pytest.mark.parametrize("node", [True], indirect=True)
+def test_the_end_verb_and_the_mux_command_reach_the_job(node):
+    """cancelOrder with endTrip (owner, 2026-12-16): its own verb, and any wheel command out is motion."""
+    from amr_interfaces.msg import MuxState
+    from amr_interfaces.srv import LineTeach
+
+    res = node._srv_order(LineTeach.Request(action="end", arg="O1 end-O1-1"), LineTeach.Response())
+    assert res.ok and node.job._cancel_req == ("O1", "end-O1-1", True)
+    node._srv_order(LineTeach.Request(action="cancel", arg="O1 cancel-O1"), LineTeach.Response())
+    assert node.job._cancel_req == ("O1", "cancel-O1", False)
+    now = time.monotonic
+    assert node._inputs(now(), 0.02).wheels_commanded is False, "no mux message yet"
+    node._on_mux(MuxState(left_rad_s=-0.1, right_rad_s=0.1))
+    assert node._inputs(now(), 0.02).wheels_commanded is True
+    assert node._inputs(now() + node.mux_fresh + 0.1, 0.02).wheels_commanded is False, "stale"
+    node._on_mux(MuxState(left_rad_s=0.0, right_rad_s=0.0))
+    assert node._inputs(now(), 0.02).wheels_commanded is False
