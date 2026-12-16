@@ -15,7 +15,7 @@ tape_loc.live; with tape_loc.live the site mission is the job and trips drive fr
 (amr_line.site_run).
 
 With station.enabled only (manuals/station-call-plan.md), and none of it created otherwise:
-    /amr/line/order        LineTeach    the MQTT bridge's depart / cancel; latches one request
+    /amr/line/order        LineTeach    the MQTT bridge's depart / cancel / end; latches one request
     /amr/line/order_state  OrderState   latched, on change + 1 Hz
     /amr/rear/trolley      TrolleyState (in) the rear lidar; older than the field's freshness = unknown
 
@@ -497,6 +497,8 @@ class LineFollowNode(LeanNode):
             res.ok, res.message = self.job.order_request(parts[0], parts[1])
         elif action == "cancel" and len(parts) == 2:
             res.ok, res.message = self.job.order_cancel(parts[0], parts[1])
+        elif action == "end" and len(parts) == 2:
+            res.ok, res.message = self.job.order_end(parts[0], parts[1])    # section 14: stands still only
         elif action == "zone" and parts == ["link", "up"]:
             # The bridge's heartbeat while its MQTT link is up (contract v1.6 13.6). Not logged: 1 Hz.
             res.ok, res.message = self.job.zone_link(time.monotonic())
@@ -505,6 +507,7 @@ class LineFollowNode(LeanNode):
             res.ok, res.message = self.job.zone_response(parts[0], parts[1])     # 13.3, 13.7
         else:
             res.ok, res.message = False, ("order: depart <orderId> <machine> | cancel <orderId> <actionId> | "
+                                          "end <orderId> <actionId> | "
                                           "zone <requestId> <grantType> | zone link up")
         if res.ok:
             self._wake()  # the job acts on it in the next tick: <= one fast period away (WP-C6)

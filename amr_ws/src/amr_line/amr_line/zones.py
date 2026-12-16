@@ -247,6 +247,8 @@ class ZoneClient:
                 if e["status"] in (GRANTED, REVOKED, REQUESTED) and (e["restored"] or e["home_bound"])]
         for rid in done:
             self._drop(rid, f"zone {self.entries[rid]['zone']} released by the operator ({rid})")
+        if self.error[0] == RELEASE_LOST_ERROR and self.error[1] in done:
+            self.error = ("", "")
         return done
 
     def operator_reset(self):
@@ -264,6 +266,14 @@ class ZoneClient:
             self._drop(rid, f"zone request withdrawn, the trip ended ({rid})")
         if self.error[0] == REJECTED_ERROR:
             self.error = ("", "")
+
+    def trip_ended(self):
+        """The station ended the trip where it stands (section 14): what it holds stays held and listed,
+        maybe from inside the zone. With no trip to release it, it is treated as after a restart: ZONE_HELD
+        until a person releases it, the trolleys come off at HOME (home-bound), or a REVOKED."""
+        for e in self.entries.values():
+            if e["status"] in (GRANTED, REVOKED):
+                e["restored"] = True
 
     def clear_error(self):
         self.error = ("", "")

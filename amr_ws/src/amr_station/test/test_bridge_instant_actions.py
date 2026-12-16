@@ -160,3 +160,41 @@ def test_battery_voltage_alone_is_not_a_change():
     body["a"] = 2
     assert c.state_due(body, 1.1)  # any other change still goes out at once
     assert body["powerSupply"]["batteryVoltage"] == 48.8  # the published body is not stripped
+
+
+def end_trip(value="true", action_id="end-O1-1", order_id="O1"):
+    a = cancel(action_id, order_id)
+    a["actionParameters"].append({"key": "endTrip", "value": value})
+    return a
+
+
+def test_end_trip_is_its_own_verb_once_per_action_id():
+    c = core()
+    pair = "MRU1+MRU4-20261216T160701"
+    a = end_trip(action_id=f"end-{pair}-1797412345678", order_id=pair)
+    assert c.on_instant(msg(a), False) == [("end", pair, a["actionId"])]
+    assert c.on_instant(msg(a), False) == []
+    assert c.on_instant(msg(end_trip(action_id="end-O1-2")), False) == [("end", "O1", "end-O1-2")]
+
+
+@pytest.mark.parametrize("value", ["false", "TRUE", "", True, None, 1])
+def test_any_other_end_trip_value_has_no_effect(value):
+    c = core()
+    assert c.on_instant(msg(end_trip(value)), False) == []
+    assert c.instant[0]["actionStatus"] == "FAILED"
+    assert c.instant_errors[0]["errorType"] == "INVALID_INSTANT_ACTION"
+
+
+@pytest.mark.parametrize("action, reason", [(end_trip(), ["MOVING"]), (cancel(), [])])
+def test_only_a_refused_end_trip_says_moving(action, reason):
+    from amr_station import vda_state
+
+    c = core()
+    c.on_order_state({"order_id": "O1", "active": True, "cancel_seq": 0, "refusal_seq": 0}, 0.5)
+    c.on_instant(msg(action), False)
+    result(c, 1, action["actionId"], "FAILED", "CANCEL_REFUSED")
+    v = c.view(1.0)
+    rows = [e for e in vda_state._errors(v, contract.site()) if e["errorType"] == "CANCEL_REFUSED"]
+    refs = {r["referenceKey"]: r["referenceValue"] for r in rows[0]["errorReferences"]}
+    assert refs["actionId"] == action["actionId"] and refs["orderId"] == "O1"
+    assert [refs[k] for k in refs if k == "reason"] == reason

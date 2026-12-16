@@ -196,6 +196,9 @@ def test_the_order_service_only_latches(node):
 
     res = node._srv_order(LineTeach.Request(action="depart", arg="O1 MRU1"), LineTeach.Response())
     assert res.ok and res.message == "taken" and node.job.state == lj.IDLE
+    res = node._srv_order(LineTeach.Request(action="end", arg="O1 end-1"), LineTeach.Response())
+    assert res.ok and node.job._cancel_req == ("O1", "end-1", True)
+    node.job._cancel_req = None
     res = node._srv_order(LineTeach.Request(action="go", arg=""), LineTeach.Response())
     assert not res.ok
 

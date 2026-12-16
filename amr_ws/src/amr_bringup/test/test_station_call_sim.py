@@ -130,11 +130,9 @@ class Host(LeanNode):
 
     def _srv(self, req, res):
         a, b = req.arg.split()
-        res.ok, res.message = (
-            self.world.job.order_request(a, b)
-            if req.action == "depart"
-            else self.world.job.order_cancel(a, b)
-        )
+        job = self.world.job
+        res.ok, res.message = {"depart": job.order_request, "cancel": job.order_cancel,
+                               "end": job.order_end}[req.action](a, b)
         return res
 
     def publish(self):

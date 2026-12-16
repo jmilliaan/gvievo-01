@@ -323,7 +323,7 @@ class FollowJob:
         self.order_torque_wait_s = max(self.premove_s, float(order_torque_wait_s))
         self.order = None           # order.OrderRun: the current or last accepted order
         self._order_req = None      # one request, for one tick. Read only in _order_take
-        self._cancel_req = None     # (order id, action id), for one tick
+        self._cancel_req = None     # (order id, action id, end the trip), for one tick
         self._settle = order.Settle(settle_s)
         self._holdoff_until = 0.0
         self._torque_latched = False
@@ -2069,7 +2069,15 @@ class FollowJob:
         """The bridge's `cancel`. Latches one cancel; the result appears in order_snapshot()."""
         if not self.calling:
             return False, "calling is off"
-        self._cancel_req = (str(order_id), str(action_id))
+        self._cancel_req = (str(order_id), str(action_id), False)
+        return True, "taken"
+
+    def order_end(self, order_id, action_id):
+        """The bridge's `end`: cancelOrder with endTrip (contract v1.6 section 14). Latched and answered
+        as order_cancel; it ends the order of an AGV that stands still, and never stops or moves one."""
+        if not self.calling:
+            return False, "calling is off"
+        self._cancel_req = (str(order_id), str(action_id), True)
         return True, "taken"
 
     def at_home_pressed(self):
@@ -2326,14 +2334,21 @@ class FollowJob:
         self.station_events.append(("ORDER_ABORTED", f"station order {o.order_id} aborted: {why}"))
 
     def _order_cancel_tick(self):
-        """cancelOrder: only while the warning runs. It is not a stop command: stopping is physical."""
+        """cancelOrder: only while the warning runs; with endTrip only while the AGV stands still. It is
+        not a stop command: stopping is physical."""
         if self._cancel_req is None:
             return
-        (order_id, action_id), self._cancel_req = self._cancel_req, None
+        (order_id, action_id, end), self._cancel_req = self._cancel_req, None
         o = self.order
         status, error = "FAILED", order.NO_ORDER_TO_CANCEL
         if o is not None and o.active and o.order_id == order_id:
-            if o.departed:
+            if end:
+                if self._may_end_order():
+                    self._order_end_trip()
+                    status, error = "FINISHED", ""
+                else:
+                    error = order.CANCEL_REFUSED    # the bridge adds reason MOVING
+            elif o.departed:
                 error = order.CANCEL_REFUSED
             elif self.state == ARMED and self._premove["kind"] == "start":
                 back_state, back_cause, _ = self._premove["back"]
@@ -2348,6 +2363,31 @@ class FollowJob:
                 status, error = "FINISHED", ""
         r = self.cancel_result
         self.cancel_result = {"seq": r["seq"] + 1, "action_id": action_id, "status": status, "error": error}
+
+    def _may_end_order(self):
+        """endTrip: only an AGV that stands still and will not move by itself this moment. RUNNING may
+        command the wheels on any tick and a warning is about to, so both refuse even at zero speed.
+        wheels_still is False on stale feedback: not known to stand still is not standing still."""
+        i = self._i
+        return bool(self.order.departed and self.state in (HOLD, FAULT) and i is not None and i.wheels_still)
+
+    def _order_end_trip(self):
+        """End a held station order: TRIP_ABORTED, as Reset held 3 s. Nothing moves, a FAULT stays. The
+        AGV is not at HOME until someone presses At home there, even if it stopped beside it."""
+        why = "ended from the station"
+        if self.state != FAULT:
+            self.clear(why=why)
+        elif self.trip is not None:
+            self._trip_abort(why)
+        if self._order_active():
+            self._order_abort(why)          # an order with no trip behind it
+        self._home_base, self._home_pending = None, False
+        self._zone_lost = ""                # its REVOKED entry stays listed, see zones.trip_ended
+        if self.zones is not None:
+            self.zones.trip_ended()
+        if self.payload is not None:
+            # The trolleys may still be on: confirmed off at HOME again, which also frees a home-bound grant.
+            self.payload.trip_ended("trip ended from the station")
 
     def _start_interlock(self, i: Inputs):
         """What the rear lidar says about a START at this stop: "" or the refused reason."""

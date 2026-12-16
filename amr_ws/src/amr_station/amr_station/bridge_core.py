@@ -1,7 +1,7 @@
 """The MQTT bridge's decisions, without ROS or a socket. Clock-fed; the node stays thin.
 
     on_order(payload, retained, now)    -> ("depart", order_id, machine) or None; machine "a+b" for a pair
-    on_instant(payload, retained)       -> [("cancel", order_id, action_id)]
+    on_instant(payload, retained)       -> [("cancel", order_id, action_id)], or ("end", ...) with endTrip
     on_responses(payload, retained)     -> [("zone", request_id, grant_type)] (contract v1.6 section 13)
     link_beat(now, ready)               send the job "zone link up" now? (13.6: entering needs a live link)
     on_order_state(fields)              the latest OrderState
@@ -131,14 +131,16 @@ class BridgeCore:
                 continue  # the stored result stands
             atype = str(a.get("actionType", ""))
             order_id = _cancel_target(a) if atype == "cancelOrder" else None
-            if order_id is None or not vda_order.ID_RE.fullmatch(action_id):
+            end = _end_trip(a)
+            if order_id is None or end is None or not vda_order.ID_RE.fullmatch(action_id):
                 self._keep({"actionId": action_id, "actionType": atype, "actionStatus": "FAILED"})
                 self.instant_errors.append({"errorType": "INVALID_INSTANT_ACTION", "actionId": action_id})
                 continue
             self._keep(
-                {"actionId": action_id, "actionType": atype, "actionStatus": "RUNNING", "_order": order_id}
+                {"actionId": action_id, "actionType": atype, "actionStatus": "RUNNING", "_order": order_id,
+                 "_end": end}
             )
-            out.append(("cancel", order_id, action_id))
+            out.append(("end", order_id, action_id) if end else ("cancel", order_id, action_id))
         return out
 
     # -- RELEASE zones (contract v1.6 section 13) ----------------------------------------------
@@ -216,9 +218,10 @@ class BridgeCore:
         entry["actionStatus"] = fields.get("cancel_status") or "FAILED"
         error = fields.get("cancel_error")
         if error:
-            self.instant_errors.append(
-                {"errorType": error, "actionId": entry["actionId"], "orderId": entry.get("_order", "")}
-            )
+            row = {"errorType": error, "actionId": entry["actionId"], "orderId": entry.get("_order", "")}
+            if entry.get("_end") and error == "CANCEL_REFUSED":
+                row["reason"] = "MOVING"  # the job refuses an endTrip for nothing else (section 14)
+            self.instant_errors.append(row)
 
     # -- the state message --------------------------------------------------------------------
     def view(self, now: float, **inputs) -> vda_state.StateView:
@@ -252,6 +255,17 @@ def _change_key(body: dict) -> dict:
     if not isinstance(power, dict) or "batteryVoltage" not in power:
         return body
     return {**body, "powerSupply": {k: v for k, v in power.items() if k != "batteryVoltage"}}
+
+
+def _end_trip(action: dict) -> bool | None:
+    """cancelOrder's endTrip (contract v1.6 section 14): False without it, True for "true", None for any
+    other value: refused, never read as a plain cancel."""
+    params = action.get("actionParameters")
+    values = [p.get("value") for p in params if isinstance(p, dict) and p.get("key") == "endTrip"] \
+        if isinstance(params, list) else []
+    if not values:
+        return False
+    return True if all(v == "true" for v in values) else None
 
 
 def _cancel_target(action: dict) -> str | None:

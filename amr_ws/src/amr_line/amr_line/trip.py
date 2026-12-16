@@ -191,9 +191,9 @@ class Payload:
         self.off_at_home = False
         self.why = "not confirmed since start-up"
 
-    def trip_ended(self):
+    def trip_ended(self, how="trip ended at HOME"):
         self.off_at_home = False
-        self.why = "trip ended at HOME: confirm the trolleys are off"
+        self.why = f"{how}: confirm the trolleys are off"
 
     def confirm_off(self):
         self.off_at_home = True
