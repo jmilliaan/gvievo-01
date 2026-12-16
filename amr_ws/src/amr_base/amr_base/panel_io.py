@@ -23,7 +23,7 @@ Policy that lives here, and nowhere else on the ROS side:
     config.HORN_HOLD_S, so a dead node drops it on the next DIO scan. Nothing gates
     on them; a horn that failed cannot stop a move (README, safety model). The
     legacy setpoint-following horn.* engine is retired (lean plan D16, 2026-11-16).
-  * Start hold (panel.start_hold_s, owner 2026-12-09, 1 s 2026-12-10): a Start edge is published only
+  * Start hold (panel.start_hold_s, owner 2026-12-09, 0.3 s 2026-12-16): a Start edge is published only
     once Start has stayed pressed that long after its debounced rising edge. Released, an invalid
     image, or Reset or any other input changing before then drops the press: the operator presses
     again. start_held stays the level (the At home combination times that). Only removes authority.
@@ -417,6 +417,8 @@ LINE_ACTIVE = (2, 3)
 RUN_ACTIVE = (2, 4)
 LINE_PREMOVE = 1  # LineState.ARMED: the pre-move warning after a Start
 LINE_HOLD = 3  # LineState.HOLD
+MOVING = 2  # LineState.RUNNING and RunState.EXECUTING
+DEPART_MAX_S = 1.0  # Departure: wheels that have not turned by then are not about to
 
 
 def alarm_wanted(
@@ -430,10 +432,36 @@ def alarm_wanted(
     And the pre-move warning (2026-10-08): from a Start until the vehicle moves (line ARMED,
     RunState.premove) the alarm horn sounds whatever the fields say, then gives way to the
     movement horn once the wheels turn."""
-    if mode_auto and (line_state == LINE_PREMOVE or run_premove):
+    if premove_wanted(mode_auto, line_state, run_premove):
         return True
     running = mode_auto and (line_state in LINE_ACTIVE or run_state in RUN_ACTIVE)
     return running and field_fresh and (not protective_clear or warning_active)
+
+
+def premove_wanted(mode_auto: bool, line_state: int | None, run_premove: bool) -> bool:
+    """The pre-move warning is running (line ARMED, RunState.premove) under AUTO."""
+    return bool(mode_auto and (line_state == LINE_PREMOVE or run_premove))
+
+
+class Departure:
+    """Bridges the warning's end to the first wheel movement (owner 2026-12-16). The alarm horn ends
+    with the warning, but `turning` follows measured wheels ~0.1-0.3 s later: without this the horn
+    and the lamp dropped out in between, which read as a stop. True from the tick the warning hands
+    over to a running job until the wheels turn, at most DEPART_MAX_S; a warning that was cancelled,
+    or a run that holds at once, gets none. Signals only: it moves nothing."""
+
+    def __init__(self, max_s: float | None = None):
+        self.max_s = DEPART_MAX_S if max_s is None else float(max_s)
+        self._premove = False
+        self._until: float | None = None
+
+    def step(self, now: float, premove: bool, running: bool, turning: bool) -> bool:
+        if self._premove and not premove and running:
+            self._until = now + self.max_s
+        self._premove = premove
+        if self._until is not None and (premove or turning or not running or now >= self._until):
+            self._until = None
+        return self._until is not None
 
 
 def call_wanted(mode_auto: bool, line_state: int | None, hold_cause: str, line_fresh: bool) -> bool:
@@ -461,15 +489,21 @@ def motion_outputs(turning: bool, alarm: bool, channels, movement_horn) -> dict[
 
 
 def coil_image(normal: bool, alarm: bool, turning: bool,
-               alarm_on=None, motion_on=None, movement_horn=None) -> dict[int, bool]:
+               alarm_on=None, motion_on=None, movement_horn=None,
+               lamp: bool = False, call_lamp=None) -> dict[int, bool]:
     """Every DIO coil panel_node drives this tick, by channel: dio.alarm_on (DO01, the alarm horn
     with the pre-move warning and the stop-call pulse) and dio.motion_on (DO00 movement horn,
-    DO08). While the emergency state is not NORMAL every one is LOW (owner, emergency plan §4)."""
+    DO08). dio.call_lamp (the rotary lamp, itself a motion output) is also on while `lamp`:
+    the stop call's on phase and the pre-move warning, never for a hazard. While the emergency
+    state is not NORMAL every one is LOW (owner, emergency plan §4)."""
     alarm_on = config.DIO_ALARM_ON if alarm_on is None else alarm_on
     motion_on = config.DIO_MOTION_ON if motion_on is None else motion_on
     movement_horn = config.DIO_MOVEMENT_HORN if movement_horn is None else movement_horn
+    call_lamp = config.DIO_CALL_LAMP if call_lamp is None else call_lamp
     outs = {ch: alarm for ch in alarm_on}
     outs.update(motion_outputs(turning, alarm, motion_on, movement_horn))
+    if lamp:
+        outs.update(dict.fromkeys(call_lamp, True))
     return outs if normal else dict.fromkeys(outs, False)
 
 
@@ -489,7 +523,7 @@ def wheels_turning(left_valid: bool, left_rad_s: float, right_valid: bool, right
 # acquisition (and with it every Start/Reset edge) goes out on the tick that evaluates it, a frame
 # that changed anything too, and otherwise the last frame repeats once FALLBACK_S has passed, so
 # consumers with 0.2 s windows never see a gap past one tick after it (<= 60 ms at 50 Hz). While
-# Start or Reset is held every tick goes out (rare and short: a press, or the 1 s At home hold).
+# Start or Reset is held every tick goes out (rare and short: a press, or the 0.5 s At home hold).
 FALLBACK_S = 0.05
 
 

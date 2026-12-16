@@ -374,7 +374,7 @@ def test_start_and_reset_levels_ride_the_frame_and_its_repeats():
     assert not f.valid and not f.reset_held, "an invalid image holds nothing"
 
 
-# --- Start hold (panel.start_hold_s, owner 2026-12-09; 1 s 2026-12-10) ---------------------------
+# --- Start hold (panel.start_hold_s, owner 2026-12-09; 0.3 s 2026-12-16) ---------------------------
 
 def _held_adapter(scans=4):
     return panel_io.PanelAdapter(debounce_scans=2, pendant=False, start_hold_scans=scans)
@@ -384,9 +384,9 @@ def _press(ad, n, **kw):
     return [ad.tick(_snap(_di(start=True, auto=True, **kw))) for _ in range(n)]
 
 
-def test_the_profile_hold_is_one_second_of_dio_scans():
-    assert config.PANEL_START_HOLD_S == 1.0
-    assert panel_io.PanelAdapter().start_hold_scans == 20 == round(1.0 / config.DIO_SCAN_PERIOD_S)
+def test_the_profile_hold_is_six_dio_scans():
+    assert config.PANEL_START_HOLD_S == 0.3 and config.DIO_SCAN_PERIOD_S == 0.05
+    assert panel_io.PanelAdapter().start_hold_scans == 6
 
 
 def test_a_held_start_fires_once_after_the_hold_and_never_before():

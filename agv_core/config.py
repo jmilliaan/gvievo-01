@@ -275,12 +275,17 @@ dio.call_alarm_on_s / call_alarm_off_s
     and is continuous, so the operator hears the press taken. A field occupied keeps the
     alarm continuous over the pulse. MANUAL, a Reset or a LineState older than 3 s ends it.
     on_s 0 switches the call off; off_s 0 makes it continuous. Not a safety function.
+    The dio.call_lamp outputs (the rotary lamp, 2026-12-16) pulse on the same beat; they are
+    motion_on outputs too, so the lamp is on while the motors turn, in the call's on phase and in
+    the pre-move warning.
 
 timing.auto_start_delay_s
     The pre-move warning (2026-10-08): every move that follows an operator's
     Start under AUTO - a run from Home, a station departure, a resume after an
     E-stop or an RFID hold - first powers the drives and sounds the ALARM horn
-    for at least this long, then switches to the movement horn and moves. Tape
+    for at least this long, then switches to the movement horn and moves. The
+    rotary lamp (dio.call_lamp) is on from the Start on, and neither it nor the
+    horn drops out before the wheels turn (panel_io.Departure, 2026-12-16). Tape
     (LineState ARMED) and trackless (RunState.premove) alike. A Reset, a
     selector move or a lapsed prerequisite during it cancels the start.
     Holds that resume by themselves (protective field, controller abort) keep
@@ -870,6 +875,7 @@ def _read_do_list(raw, count, where):
                  field is violated or warning field 1 or 2 is occupied.
       movement_horn  the motion_on channels that ARE the movement horn (DO00): off while
                  the alarm horn sounds, so a field switches the sound (2026-10-07).
+      call_lamp  the motion_on channels that also pulse with the stop call (rotary lamp, 2026-12-16).
     """
     _int_list(raw, where, "DO channel numbers")
     if len(set(raw)) != len(raw):
@@ -1002,7 +1008,7 @@ def _parse(doc):
         if section == "drivers":
             allowed.add("ramp")
         if section == "dio":
-            allowed |= {"di_names", "do_names", "motion_on", "alarm_on", "movement_horn"}
+            allowed |= {"di_names", "do_names", "motion_on", "alarm_on", "movement_horn", "call_lamp"}
         if section == "lidar":
             allowed |= {"zone_bytes"}
         if section == "mls":
@@ -1038,6 +1044,8 @@ def _parse(doc):
         doc["dio"]["alarm_on"], ns["DIO_NUM_DO"], "dio.alarm_on")
     ns["DIO_MOVEMENT_HORN"] = _read_do_list(
         doc["dio"]["movement_horn"], ns["DIO_NUM_DO"], "dio.movement_horn")
+    ns["DIO_CALL_LAMP"] = _read_do_list(
+        doc["dio"]["call_lamp"], ns["DIO_NUM_DO"], "dio.call_lamp")
     ns["LIDAR_ZONE_BYTES"] = _read_zone_bytes(
         doc["lidar"]["zone_bytes"], "lidar.zone_bytes")
     ns["MLS_MARKER_CODES"] = _read_marker_codes(
@@ -1309,6 +1317,8 @@ def _validate(ns):
           "dio.movement_horn must be among dio.motion_on (it is a motion output that yields to the alarm)")
     check(not set(g("DIO_MOTION_ON")) & set(g("DIO_ALARM_ON")),
           "dio.motion_on and dio.alarm_on share a channel: one coil, two owners")
+    check(set(g("DIO_CALL_LAMP")) <= set(g("DIO_MOTION_ON")) - set(g("DIO_MOVEMENT_HORN")),
+          "dio.call_lamp must be among dio.motion_on and not a movement horn (it is the motion lamp)")
     check(0.0 <= g("DIO_CALL_ALARM_ON_S") <= 10.0,
           "dio.call_alarm_on_s must be in 0..10 s (0 = no stop call)")
     check(0.0 <= g("DIO_CALL_ALARM_OFF_S") <= 10.0,
@@ -1810,6 +1820,11 @@ def describe():
             mh = g["DIO_MOVEMENT_HORN"]
             rows.append(_row(section, "movement_horn", "DIO_MOVEMENT_HORN", mh, notes,
                              text=(" \u00b7 ".join(f"DO{c:02d}" for c in mh) + " off while the alarm horn sounds") if mh else "none",
+                             unit=""))
+            cl = g["DIO_CALL_LAMP"]
+            rows.append(_row(section, "call_lamp", "DIO_CALL_LAMP", cl, notes,
+                             text=(" \u00b7 ".join(f"DO{c:02d}" for c in cl)
+                                   + " pulses with the stop call") if cl else "none",
                              unit=""))
         if section == "mls":
             rows.append(_row(section, "marker_codes", "MLS_MARKER_CODES",

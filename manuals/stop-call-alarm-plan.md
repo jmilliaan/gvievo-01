@@ -2,6 +2,8 @@
 
 Branch `gvievo-main` · 2026-11-13 · **Built 2026-11-13** (uncommitted). Service restart and the §7 floor check owed. Profile keys are flat (`dio.call_alarm_on_s` / `dio.call_alarm_off_s`), not the `dio.call_alarm` object below.
 
+**2026-12-16 (owner):** the rotary lamp (`dio.call_lamp`, DO2 on agv-01) pulses on the same beat as the horn.
+
 **Goal (owner, 2026-11-13).** When the AGV is parked at a stop and waits for a person to attach or
 release trolleys, the alarm sound plays until the physical **START** is pressed.
 

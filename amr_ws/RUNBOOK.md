@@ -15,7 +15,7 @@ The physical controls remain authoritative:
 
 - **MANUAL** permits bounded browser jog or a held commissioning plan.
 - **AUTO** permits a run only after a fresh physical **Start** edge. With `station.enabled` true,
-  and only then, an accepted station order also leaves HOME, once, through the 2 s horn.
+  and only then, an accepted station order also leaves HOME, once, through the 2.5 s horn.
 - E-stop and the FX3/STO chain remain the immediate physical stop path.
 - A stale panel, supervisor lease, drive state or command inhibits motion.
 
@@ -131,12 +131,12 @@ emergency.
 | Event | Follower | To continue |
 |---|---|---|
 | `station.enabled` only: an accepted station order at HOME, under AUTO | ARMED as for a Start, once; the torque wait is `station.order_torque_wait_s` | a refused or cancelled order stores nothing: the station may send again |
-| physical Start under AUTO from IDLE or DONE (2026-10-07: no Arm button) | ARMED if every prerequisite holds: the drives power up and the alarm horn sounds for `timing.auto_start_delay_s` (2 s), then RUNNING with the movement horn; otherwise stays IDLE, "Start refused: …" in the event log | fix the cause, press Start again (a refused press is dropped, never remembered) |
+| physical Start under AUTO from IDLE or DONE (2026-10-07: no Arm button) | ARMED if every prerequisite holds: the drives power up and the alarm horn sounds for `timing.auto_start_delay_s` (2.5 s) with the rotary lamp on, then RUNNING with the movement horn; otherwise stays IDLE, "Start refused: …" in the event log | fix the cause, press Start again (a refused press is dropped, never remembered) |
 | drives not powered within `timing.premove_timeout_s` (8 s) of a Start | back where the Start came from, "Start cancelled: drives did not power up" | release the E-stop, Reset the safety relay, Start |
 | selector leaves AUTO, or the supervisor withdraws LEASE_LINE | FAULT `authority` at once, not after the 0.5 s grace | Reset, Start |
 | Reset (any state but IDLE) | IDLE | Start |
 | field violated | HOLD `field` | resumes by itself 2 s after clear (`auto_resume_hold_s`) |
-| torque lost with the field clear — also while already held for `drives`/`rate`/`track` | HOLD `estop`, drives to standby | physical Start (the 2 s warning again) |
+| torque lost with the field clear — also while already held for `drives`/`rate`/`track` | HOLD `estop`, drives to standby | physical Start (the 2.5 s warning again) |
 | no fresh `/output_paths` (0.5 s) | Start refused ("protective field state unknown"); a torque loss counts as `estop` | scanner driver up |
 | tape samples under `line_min_track_hz` (profile), or fewer than 3 seen, or SDO | Start refused / HOLD `rate` | MLS TPDO stream (`nmt_starts` in diagnostics) |
 
@@ -198,12 +198,12 @@ standby (CANopen up, wheel counts read, power stage off). Under **MANUAL** they 
 powered only while the **Manual Arm** switch (DI08) is on; jog pad, pendant, survey
 moves and commissioning moves do nothing with it off (Home shows Drives `OFF`,
 reason "Manual Arm (DI08) off"). Under **AUTO** they are powered by a run: every
-move after a Start first sounds the alarm horn for 2 s (tape and trackless alike),
+move after a Start first sounds the alarm horn for 2.5 s (tape and trackless alike),
 holds that wait for Start drop to standby, holds that clear by themselves keep power.
 
 **Stop call (2026-11-13, manuals/stop-call-alarm-plan.md).** Parked at a stop for attach /
 release (line hold `station`, `payload` or `trolley`) under AUTO, panel_node pulses the
-alarm horn (DO01) 1 s on / 2 s off until Start; the Start's 2 s warning follows continuous.
+alarm horn (DO01) and the rotary lamp (`dio.call_lamp`, DO02) 1 s on / 2 s off until Start; the Start's 2.5 s warning follows continuous, lamp on, and horn and lamp go on without a gap into the movement.
 MANUAL, Reset or a LineState older than 3 s silences it. Event `CALL_ALARM` logs each
 on/off. Tune or switch off with `dio.call_alarm_on_s` (0 = off) / `call_alarm_off_s`
 (0 = continuous) in the profile; a service restart applies it.
@@ -356,7 +356,7 @@ map**). Home's **Set position** button opens this tab.
    **Confirm** are greyed out while another map is in view, and a pose drawn on a
    map that is no longer the AMCL map is refused.
 2. At HOME press **At home** (the taught pose, also on the Home page), or on the vehicle's panel, selector
-   MANUAL, hold **Start and Reset together for 1 s** (2026-11-11; same checks, logged as "panel"): the AGV confirms by itself in
+   MANUAL, hold **Start and Reset together for 0.5 s** (2026-11-11; same checks, logged as "panel"): the AGV confirms by itself in
    about 3 to 6 s, and step 3 is only needed if it can't, in which case Home says why. Elsewhere press **Set initial
    pose on map**, press the vehicle's real position on the map, **drag towards the
    way it faces** and release; **Pose = survey mark** puts it on the map's floor
@@ -504,7 +504,7 @@ Machine calls from the station PC over MQTT (broker `192.168.2.250:1883`). A sub
 - **Turn off:** `station.enabled: false`, restart. Rear lidar hardware has its own setting (`rear.source`).
 - **With no rear lidar fitted and it on:** trolley state is unknown, so every order and every hand trip from HOME is refused. There is no bypass on the vehicle.
 - **At HOME under AUTO, treat the vehicle as about to move.** Set the selector to MANUAL before working on or around it.
-- **At home** needs the selector in MANUAL. After a restart or any wheel movement at HOME: MANUAL, At home, confirm the scans align, AUTO, 5 s. Press it looking at the vehicle: heading is not measured. On the panel: MANUAL, hold Start + Reset together 1 s (each button pressed fresh; once per hold). Never under AUTO, where Start alone is a departure.
+- **At home** needs the selector in MANUAL. After a restart or any wheel movement at HOME: MANUAL, At home, confirm the scans align, AUTO, 5 s. Press it looking at the vehicle: heading is not measured. On the panel: MANUAL, hold Start + Reset together 0.5 s (each button pressed fresh; once per hold). Never under AUTO, where Start alone is a departure.
 - **Clear in FAULT** is refused: press Reset on the panel.
 - **Released and Trolleys off** are refused: the rear lidar decides.
 
@@ -596,7 +596,7 @@ engineer's note. Generated from `agv_core/alarms.py`.
 | `TROLLEY_UNKNOWN` | warn | Trolley state unknown | Call maintenance if it does not clear. | station.enabled: /amr/rear/trolley is stale, UNKNOWN or the rear lidar is not fitted. Every order, hand trip from HOME and Start at a trolley stop is refused. No bypass on the vehicle. |
 | `WEB_BUG` | warn | A page did not work | Reload the page. Save a report if it keeps happening. | Unhandled exception in the Flask app or the page script; the reference id is in the web log. |
 | `BOOT_READY` | info | The vehicle is ready | Nothing to do. | End-of-boot report from the supervisor; the text lists anything missing. |
-| `CALL_ALARM` | info | The vehicle is calling at a stop | Attach or release the trolleys, then press Start. | panel_node pulses the alarm horn (dio.alarm_on) while the line job holds for attach / release (hold_policy.CALL_CAUSES) under AUTO; on/off pair per stop, dio.call_alarm_on_s/off_s. |
+| `CALL_ALARM` | info | The vehicle is calling at a stop | Attach or release the trolleys, then press Start. | panel_node pulses the alarm horn (dio.alarm_on) and the rotary lamp (dio.call_lamp) while the line job holds for attach / release (hold_policy.CALL_CAUSES) under AUTO; on/off pair per stop, dio.call_alarm_on_s/off_s. |
 | `DEVICE_HEALTH` | info | A device link changed | Nothing to do. | event_recorder: a DeviceHealth row reached OK or ABSENT with no code standing before it (the first row of each device at start). |
 | `DIO_LINK_OK` | info | The control panel link is up | Nothing to do. | panel_node: DIO scans are current again; the panel re-baselines (no edge from a held button) before the image is valid. |
 | `DIO_SCAN_RETRIED` | info | The I/O island link is flaky | Nothing to do now. If it keeps showing, have the I/O island cable checked. | DeviceHealth dio DEGRADED: a scan failed and the immediate retry on a new socket saved it, or the link dropped, within the last 10 minutes (dio retries_10min / drops_10min). No stop came of it; a rising count is a connector going bad. |

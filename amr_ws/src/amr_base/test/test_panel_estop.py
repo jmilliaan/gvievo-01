@@ -167,6 +167,21 @@ def test_every_coil_is_low_while_not_normal():
     assert set(panel_io.coil_image(False, True, True)) == set(config.DIO_ALARM_ON) | set(config.DIO_MOTION_ON)
 
 
+def test_the_rotary_lamp_pulses_with_the_stop_call_and_still_follows_the_motors():
+    """Owner 2026-12-16: dio.call_lamp (DO02 on agv-01) is on in the call's on phase, with the horn."""
+    kw = dict(alarm_on=[1], motion_on=[0, 2, 8], movement_horn=[0], call_lamp=[2])
+    off = {1: False, 0: False, 2: False, 8: False}
+    assert panel_io.coil_image(True, True, False, lamp=True, **kw) == {**off, 1: True, 2: True}
+    assert panel_io.coil_image(True, False, False, lamp=False, **kw) == off, "the off phase"
+    hazard = panel_io.coil_image(True, True, False, lamp=False, **kw)
+    assert hazard == {**off, 1: True}, "horn only"
+    moving = panel_io.coil_image(True, False, True, lamp=False, **kw)
+    assert moving == {1: False, 0: True, 2: True, 8: True}
+    assert panel_io.coil_image(False, True, True, lamp=True, **kw) == off, "not NORMAL: all LOW"
+    assert config.DIO_CALL_LAMP == [2]
+    assert panel_io.coil_image(True, True, False, lamp=True)[2], "the default is the profile's lamp"
+
+
 @pytest.mark.parametrize("state,prev,want", [
     (ACTIVE, NORMAL, ("error", "ESTOP")),
     (RESET_NEEDED, ACTIVE, ("warn", "ESTOP_RESET_NEEDED")),
@@ -245,6 +260,7 @@ def test_panel_node_wiring():
     assert "self._emergency_step(frame, now)" in src
     assert "m.estop_ok, m.emergency = frame.estop_ok, self.emergency.state" in src
     assert "panel_io.coil_image(normal, alarm," in src and "set_coil(ch, alarm" not in src
+    assert "lamp=beat or premove)" in src and "turning or departing" in src
     assert "adapter.tick(snap, normal=self.emergency.state == emergency.NORMAL)" in src
     assert "hazard = normal and" in src and "call = normal and" in src
     assert "force=moved" in src

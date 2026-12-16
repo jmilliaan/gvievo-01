@@ -621,8 +621,9 @@ def _rows() -> tuple[Alarm, ...]:
           "Nothing to do.", "Selector, Start/Reset edge or pendant change from panel_node."),
         a("CALL_ALARM", INFO, "auto", "The vehicle is calling at a stop",
           "Attach or release the trolleys, then press Start.",
-          "panel_node pulses the alarm horn (dio.alarm_on) while the line job holds for attach / "
-          "release (hold_policy.CALL_CAUSES) under AUTO; on/off pair per stop, dio.call_alarm_on_s/off_s."),
+          "panel_node pulses the alarm horn (dio.alarm_on) and the rotary lamp (dio.call_lamp) while "
+          "the line job holds for attach / release (hold_policy.CALL_CAUSES) under AUTO; on/off pair per "
+          "stop, dio.call_alarm_on_s/off_s."),
         a("BOOT_READY", INFO, "auto", "The vehicle is ready",
           "Nothing to do.", "End-of-boot report from the supervisor; the text lists anything missing."),
         a("RUN_SUMMARY", INFO, "auto", "A mission finished",

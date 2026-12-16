@@ -122,6 +122,42 @@ def test_at_home_is_refused_with_a_trip_or_moving_wheels(node):
     assert not hasattr(node.tapeloc, "fresh_ready")
 
 
+def _held_trip(node, state=lj.HOLD):
+    node.job.site = {"HOME": "HOME-N2", "MISSION_NAME": "site-103-shared-agv1"}
+    node.job._site_at_home = lambda loc: (True, "")     # no site config in this node: the job's own
+    node.job.trip = types.SimpleNamespace(served={"ME-2"}, describe=lambda: "MRU: MRU2, MRU4")
+    node.job.state, node.job.hold_cause = state, "manual"
+
+
+@pytest.mark.parametrize("node", [True, False], indirect=True)
+def test_at_home_ends_a_held_trip_under_manual(node):
+    """2026-12-14 11:35: held on the way home, pushed to HOME under MANUAL, At home refused until power
+    off. Now At home ends the held trip (ABORTED, as End trip) and goes on."""
+    node.tapeloc = FakeLoc()
+    _panel(node, auto=False)
+    _held_trip(node)
+    res = node._srv_at_home(Trigger.Request(), Trigger.Response())
+    assert res.success, res.message
+    assert node.job.trip is None and node.job.state == lj.IDLE and "ABORTED" in node.job.trip_note
+    assert node.tapeloc.fresh_ready is node.job.calling and node._position.checking
+
+
+@pytest.mark.parametrize("node", [True, False], indirect=True)
+@pytest.mark.parametrize("case", ["running", "auto", "wheels", "stale_panel"])
+def test_at_home_keeps_the_trip_unless_held_still_under_manual(node, case):
+    node.tapeloc = FakeLoc()
+    _panel(node, auto=(case == "auto"))
+    _held_trip(node, lj.RUNNING if case == "running" else lj.HOLD)
+    if case == "wheels":
+        node._wheel_inputs = lambda now: ((1, 1), 100.0, False)
+    if case == "stale_panel":
+        node._panel_t -= node.panel_fresh + 1.0
+    res = node._srv_at_home(Trigger.Request(), Trigger.Response())
+    assert not res.success and "refused" in res.message.lower() or "MANUAL" in res.message
+    assert node.job.trip is not None, "the trip is kept"
+    assert not hasattr(node.tapeloc, "fresh_ready")
+
+
 @pytest.mark.parametrize("node", [True], indirect=True)
 def test_at_home_arms_the_check_and_a_recovery_keeps_the_locator_and_baseline(node):
     node.tapeloc = FakeLoc()

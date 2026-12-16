@@ -2,7 +2,15 @@
 OR warning 2). Running = tracked line RUNNING/HOLD or trackless EXECUTING/BLOCKED."""
 
 from amr_base.hold_policy import CALL_CAUSES
-from amr_base.panel_io import alarm_wanted, call_phase, call_wanted, motion_outputs
+from amr_base.panel_io import (
+    Departure,
+    alarm_wanted,
+    call_phase,
+    call_wanted,
+    coil_image,
+    motion_outputs,
+    premove_wanted,
+)
 
 RUNNING, HOLD, ARMED, DONE = 2, 3, 1, 4  # LineState
 EXECUTING, PAUSED, BLOCKED = 2, 3, 4  # RunState
@@ -89,3 +97,46 @@ def test_a_field_at_a_stop_keeps_the_alarm_continuous():
     hazard = alarm_wanted(True, HOLD, None, True, True, True)
     off_beat = call_wanted(True, HOLD, "station", True) and call_phase(1.5, 0.0, 1.0, 2.0)
     assert hazard and not off_beat and (hazard or off_beat)
+
+
+# ---- the pre-move warning into the first movement (owner 2026-12-16) ----
+
+
+def test_horn_and_lamp_have_no_gap_from_the_start_to_driving():
+    """The trip log of 2026-12-15: RUNNING, then the wheels about 0.1 s later and seen up to 0.3 s later."""
+    kw = dict(alarm_on=[1], motion_on=[0, 2, 8], movement_horn=[0], call_lamp=[2])
+    dep, dt, seen = Departure(), 0.02, []
+    for n in range(200):
+        t = n * dt
+        line = ARMED if t < 2.5 else RUNNING
+        turning = t >= 2.8
+        premove = premove_wanted(True, line, False)
+        alarm = alarm_wanted(True, line, None, True, True, False)
+        going = turning or dep.step(t, premove, line == RUNNING, turning)
+        c = coil_image(True, alarm, going, lamp=premove, **kw)
+        assert c[2], f"lamp dark at {t:.2f} s"
+        assert c[0] != c[1], f"not exactly one horn sound at {t:.2f} s"
+        seen.append(c[1])
+    assert seen.index(False) == 125, "the alarm sound for 2.5 s, then the movement sound"
+
+
+def test_the_departure_ends_on_movement_a_hold_or_its_limit():
+    def after_warning():
+        d = Departure(max_s=1.0)
+        assert not d.step(0.0, True, False, False)
+        assert d.step(0.1, False, True, False)
+        return d
+    assert not after_warning().step(0.2, False, True, True), "the wheels turn: they carry it now"
+    d = after_warning()
+    assert not d.step(0.2, False, False, False), "a hold at once"
+    assert not d.step(0.3, False, True, False), "and it does not come back by itself"
+    d = after_warning()
+    assert d.step(1.0, False, True, False) and not d.step(1.2, False, True, False), "wheels never turned"
+
+
+def test_a_cancelled_warning_or_manual_gets_no_departure():
+    d = Departure()
+    d.step(0.0, True, False, False)
+    assert not d.step(0.1, False, False, False), "cancelled: back to HOLD / IDLE"
+    assert not Departure().step(0.0, False, True, False), "a resume with no warning"
+    assert not premove_wanted(False, ARMED, True), "selector MANUAL"

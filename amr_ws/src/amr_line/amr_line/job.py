@@ -1091,7 +1091,8 @@ class FollowJob:
         if self._need_pos:
             self.reason = (f"held ({cause}): {NEEDS_POSITION} ({self._need_pos}): in MANUAL put the AGV "
                            f"on the "
-                           f"tape at a stop or junction of the trip, then I am at on Run; or end the trip")
+                           f"tape at a stop or junction of the trip, then I am at on Run; or, parked "
+                           f"at {self.site['HOME'] if self.site else 'HOME'}, At home ends the trip")
             return 0.0, 0.0
         if self._selector_left(i):
             self.reason = f"held ({cause}): MANUAL: jog as needed, then AUTO and Start"

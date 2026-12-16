@@ -110,6 +110,7 @@ class PanelNode(LeanNode):
         self._run_state: int | None = None
         self._run_premove = False
         self._alarm = False
+        self._departure = panel_io.Departure()  # no silent gap between the warning and the first movement
 
         if not config.DIO_ENABLED:
             self.get_logger().warn("dio.enabled is false in the profile: no panel, no horn, valid=false")
@@ -235,7 +236,8 @@ class PanelNode(LeanNode):
             run_premove=self._run_premove,
         )
         # The stop call (manuals/stop-call-alarm-plan.md): parked waiting for attach / release and a
-        # physical Start, the same coil pulses. A hazard above keeps it continuous.
+        # physical Start, the same coil pulses, and dio.call_lamp (the rotary lamp) on the same beat.
+        # A hazard above keeps the horn continuous; the lamp goes on pulsing.
         now = time.monotonic()
         line_fresh = self._line_t is not None and now - self._line_t <= LINE_FRESH_S
         call = normal and config.DIO_CALL_ALARM_ON_S > 0.0 and panel_io.call_wanted(
@@ -246,11 +248,18 @@ class PanelNode(LeanNode):
                     else "stop call alarm off")
             self.get_logger().info(text)
             self._event(Event.INFO, "CALL_ALARM", text)
-        alarm = hazard or (call and panel_io.call_phase(
-            now, self._call_since, config.DIO_CALL_ALARM_ON_S, config.DIO_CALL_ALARM_OFF_S))
+        beat = call and panel_io.call_phase(
+            now, self._call_since, config.DIO_CALL_ALARM_ON_S, config.DIO_CALL_ALARM_OFF_S)
+        alarm = hazard or beat
+        # The lamp is on from the Start: through the warning, over the gap until the wheels turn, and on.
+        auto = frame.valid and frame.mode_auto
+        premove = panel_io.premove_wanted(auto, self._line_state, self._run_premove)
+        turning = self._turning and fresh
+        running = auto and panel_io.MOVING in (self._line_state, self._run_state)
+        departing = self._departure.step(now, premove, running, turning)
         # dio.alarm_on, then dio.motion_on (the movement horn, DO00, gives way to the alarm horn).
         # Not NORMAL: every coil LOW, the pre-move warning and the stop call included (emergency plan §4).
-        for ch, on in panel_io.coil_image(normal, alarm, self._turning and fresh).items():
+        for ch, on in panel_io.coil_image(normal, alarm, turning or departing, lamp=beat or premove).items():
             self.link.set_coil(ch, on, config.HORN_HOLD_S)
         if hazard != self._alarm:  # the pulse logs its own on/off above, not every beat
             self._alarm = hazard

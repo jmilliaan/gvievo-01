@@ -87,6 +87,7 @@
     "motion_on": [1, 8],
     "alarm_on": [0],
     "movement_horn": [1],
+    "call_lamp": [],
     "enabled": true,
     "ip": "192.168.1.30",
     "port": 502,

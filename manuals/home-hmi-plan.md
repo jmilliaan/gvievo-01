@@ -87,6 +87,9 @@ skips the fields and the page shows today's tile (the `hasattr` pattern already 
 
 ## 4. START held 1 s
 
+**2026-12-16 (owner): 0.3 s on AGV-1** (6 DIO scans at 20 Hz); the page then says "sebentar" instead of a time.
+At home (START + RESET) is 0.5 s, was 1 s.
+
 In `panel_io.PanelAdapter`, so every user of START gets it: new optional profile key `panel.start_hold_s`, 0 when absent
 (today's behaviour), 1.0 in both profiles, allowed 0 to 3.
 

@@ -422,6 +422,15 @@ def test_config_profile():
             "premove_timeout_s")
     refuses("a movement horn that is not a motion output is refused",
             lambda d: d["dio"].update(movement_horn=[3]), "among dio.motion_on")
+    # The rotary lamp pulses with the stop call (owner 2026-12-16).
+    check("DO02 (rotary lamp) pulses with the stop call", config.DIO_CALL_LAMP == [2],
+          str(config.DIO_CALL_LAMP))
+    refuses("a call lamp that is not a motion output is refused",
+            lambda d: d["dio"].update(call_lamp=[3]), "dio.call_lamp")
+    refuses("the movement horn as a call lamp is refused",
+            lambda d: d["dio"].update(call_lamp=[0]), "dio.call_lamp")
+    refuses("a profile without dio.call_lamp is refused",
+            lambda d: d["dio"].pop("call_lamp"), "missing key")
     refuses("one channel as both a motion and an alarm output is refused",
             lambda d: d["dio"].update(motion_on=[0, 1], alarm_on=[1]), "share a channel")
     # The stop call (manuals/stop-call-alarm-plan.md, 2026-11-13).

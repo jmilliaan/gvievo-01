@@ -418,7 +418,7 @@ LINE_STALE_S = 3.0      # LineState comes at 1 Hz: older than this, it may descr
 LOCALIZE_STEPS = (
     "Turn the selector to MANUAL.",
     "Drive the vehicle to HOME.",
-    "Hold the yellow RESET and the green START together for 1 s.",
+    "Hold the yellow RESET and the green START together for 0.5 s.",
 )
 # The front panel's buttons by place (documentation/operation-manual/images/IMG-04-02.svg): left recess
 # RESET over START, right recess E-STOP over the MANUAL/AUTO selector. The Home page draws them.
@@ -534,7 +534,7 @@ def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = N
         ]
         return tile("lost", TILE_WARN, NOT_LOCALIZED, None, position["status"],
                     "Localize at HOME with the panel buttons:", steps, blink=True, press=("reset", "start"),
-                    press_text="Press together, 1 s")
+                    press_text="Press together, 0.5 s")
     if loc == "checking":
         return tile("checking", TILE_WARN, CHECKING_POSITION, None, position["status"],
                     "Keep the vehicle still at HOME.")
@@ -553,7 +553,8 @@ def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = N
                  for t in ("Lepas SEMUA troli dari AGV.", start_text(start_hold_s))]
         return tile("confirm", TILE_WARN, CONFIRM_TROLLEYS, None, "Troli belum dikonfirmasi lepas",
                     "AGV tidak bergerak saat START ditekan.", steps, press=("start",),
-                    press_text=f"Tahan START {start_hold_s:g} detik" if start_hold_s > 0 else "Tekan START")
+                    press_text=(f"Tahan START {_hold_text(start_hold_s)}" if start_hold_s > 0
+                                else "Tekan START"))
     if worth:
         return tile("attention", TILE_WARN, ATTENTION, worth[0])
     return tile("ready", TILE_OK, READY, None, "The vehicle is fine.", "Nothing to do.")
@@ -565,9 +566,14 @@ _WORK_TITLE = {"swap": "TUKAR TROLI", "release": "LEPAS TROLI", "take": "AMBIL T
 _PATH = "Jangan menghalangi jalur AGV."
 
 
+def _hold_text(hold_s: float) -> str:
+    """Nobody counts 0.3 s: under half a second it is "a moment"."""
+    return f"{hold_s:g} detik" if hold_s >= 0.5 else "sebentar"
+
+
 def start_text(hold_s: float) -> str:
     """The last step wherever a person starts the AGV. hold_s: the profile's panel.start_hold_s."""
-    press = f"TEKAN & TAHAN START (hijau) {hold_s:g} detik" if hold_s > 0 else "TEKAN START (hijau)"
+    press = f"TEKAN & TAHAN START (hijau) {_hold_text(hold_s)}" if hold_s > 0 else "TEKAN START (hijau)"
     return f"Menjauh, lalu {press}."
 
 
