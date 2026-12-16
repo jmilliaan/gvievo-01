@@ -225,6 +225,8 @@ class LineFollowNode(LeanNode):
         self._torque_off_msg = False
         self._drive_link, self._drives_operational = "", False
         self._supply_v = ()  # (left, right) bus voltage, None = not read (WP-P7)
+        self._power: dict = {}  # the drives' supply current and energy, for the trip log
+        self._tl_power = None   # ...as last written to it
         self._field_clear: bool | None = None  # last /output_paths verdict
         self._field_t: float | None = None     # ...and when it arrived (monotonic)
         self._t_last = time.monotonic()
@@ -869,7 +871,18 @@ class LineFollowNode(LeanNode):
         # WP-P7: the bus voltage (DriveStatus.left/right_bus_v, appended 2026-11-16). NaN = not read;
         # 0 = a publisher that does not set it (an older drive_node, the sim): no reading either.
         self._supply_v = tuple(lj.bus_volts(getattr(m, k, None)) for k in ("left_bus_v", "right_bus_v"))
+        self._power = {k: self._reading(m, f) for k, f in self._POWER_FIELDS}
         self._drives_t = time.monotonic()
+
+    # The trip log's `power` rows (2026-12-10): A and Wh per drive off /drives/status.
+    _POWER_FIELDS = (("cur_l", "left_cur_a"), ("cur_r", "right_cur_a"),
+                     ("wh_l", "left_energy_wh"), ("wh_r", "right_energy_wh"))
+
+    @staticmethod
+    def _reading(m, field):
+        """A DriveStatus float rounded for the log; None when NaN or on an amr_interfaces without it."""
+        v = float(getattr(m, field, math.nan))
+        return round(v, 3) if math.isfinite(v) else None
 
     def _on_output_paths(self, m) -> None:
         clear = drive_state.field_clear(getattr(m, "status", None), self.field_index, self.field_active)
@@ -1178,6 +1191,11 @@ class LineFollowNode(LeanNode):
                     uturn=r.uturn)
         for f in self._tl_forks.new(t):
             log.add("fork", t=round(now, 3), **f)
+        # A `power` row when a reading changes: they come every few seconds, not every tick.
+        power = self._power if self._drives_fresh(now) else {}
+        if power != self._tl_power and any(v is not None for v in power.values()):
+            self._tl_power = dict(power)
+            log.add("power", t=round(now, 3), job=lj.STATE_NAMES[state], **power, **self._effort(now))
         # Standing still in a hold for minutes needs no 50 Hz. RUNNING always gets every tick.
         self._tl_tick += 1
         if state == before == lj.HOLD and left == 0.0 and right == 0.0 and self._tl_tick % 10:
@@ -1219,6 +1237,7 @@ class LineFollowNode(LeanNode):
         trip = getattr(job, "trip", None)
         label = trip.describe() if trip is not None else (job.mission or {}).get("MISSION_NAME", "line run")
         p = rt.p if rt is not None else None
+        self._tl_power = None
         self.triplog.begin(label, graph=rt.graph_name if rt is not None else "",
                            map=(rt.sel or {}).get("map_id", "") if rt is not None else "",
                            profile=os.environ.get("AGV_PROFILE", ""), generation=self._generation,

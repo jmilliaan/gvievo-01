@@ -181,7 +181,8 @@ MODULES = [
 #   refused when missing / a string / 0, and true loads.
 # + 5 (2026-12-09, owner): test_mission - only_groups, the profile's tape_loc.site_groups (shared site mission).
 # + 4 (2026-12-10, owner): test_config - panel.start_hold_s.
-EXPECTED_CHECKS = 1004
+# + 2 (2026-12-10, owner): test_canmon - the energy counter 409Dh and the power round.
+EXPECTED_CHECKS = 1006
 
 
 # An exception on a helper thread only prints a traceback by default - the

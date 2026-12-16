@@ -236,6 +236,10 @@ class DriveNode(LeanNode):
         )
         self._gate_reason: str | None = None
         self._mon = canmon.MonitorPoller(config.NODES) if config.MONITOR_ENABLED else None
+        self._mon_power = canmon.MonitorPoller(config.NODES, canmon.POWER_OBJECTS)
+        if self._mon is not None:
+            self._mon_power.values = self._mon.values  # one set of readings, two cursors
+        self._mon_power_turn = False
         # Shutdown to a standby drive left in Switch on disabled after an E-stop Reset (E5, sto_rearm)
         self._rearm = sto_rearm.StoRearm()
         self._mon_periods = (
@@ -655,9 +659,12 @@ class DriveNode(LeanNode):
 
             if self._mon is not None and link.state != canopen.DISARMED:
                 moving = link.applied is not None and link.applied != (0, 0)
-                if now - t_mon >= self._mon_periods[1 if moving else 0]:
+                # Moving: one supply-current/energy read halfway between two sweep reads, so the
+                # sweep keeps its rate and no two reads share an iteration.
+                if now - t_mon >= (self._mon_periods[1] / 2 if moving else self._mon_periods[0]):
                     t_mon = now
-                    self._monitor_slot(link)
+                    self._mon_power_turn = moving and not self._mon_power_turn
+                    self._monitor_slot(link, self._mon_power if self._mon_power_turn else self._mon)
             if now - t_diag >= 1.0:
                 t_diag = now
                 self._count_subscribers()
@@ -1014,7 +1021,11 @@ class DriveNode(LeanNode):
         if hasattr(m, "turning"):  # WP-C7: the motion lamp's source (panel_node), set in _publish_wheels
             m.turning = bool(getattr(self, "_turning", False))
         if hasattr(m, "left_bus_v"):  # WP-P7: the monitor's latest 40A4h reading, NaN = not read
-            m.left_bus_v, m.right_bus_v = self._bus_v(config.LEFT), self._bus_v(config.RIGHT)
+            m.left_bus_v, m.right_bus_v = (self._mon_value(n, "bus_v") for n in (config.LEFT, config.RIGHT))
+        if hasattr(m, "left_cur_a"):  # 2026-12-10: needs the rebuilt amr_interfaces
+            for side, n in (("left", config.LEFT), ("right", config.RIGHT)):
+                setattr(m, f"{side}_cur_a", self._mon_value(n, "cur_a"))
+                setattr(m, f"{side}_energy_wh", self._mon_value(n, "energy_wh"))
         self._safe_publish(self._pub_status, m)
         # Latched CANopen alarms and the operational edge, as operator events. Both are
         # edge-guarded by _edge, so this 10 Hz path emits only on a change.
@@ -1033,10 +1044,10 @@ class DriveNode(LeanNode):
             why = f" ({snap['reason']})" if snap["reason"] else ""
             self._log(f"drives {snap['state']}{why}, imu {snap['mode']}")
 
-    def _bus_v(self, nid: int) -> float:
-        """The monitor's latest bus voltage for a drive (V), NaN when not read (monitor off, no answer)."""
+    def _mon_value(self, nid: int, key: str) -> float:
+        """The monitor's latest reading of a canmon key, NaN when not read (monitor off, no answer)."""
         vals = self._mon.values.get(nid) if self._mon is not None else None
-        v = ((vals or {}).get("bus_v") or {}).get("value")
+        v = ((vals or {}).get(key) or {}).get("value")
         return float("nan") if v is None else float(v)
 
     def _publish_health(self, link, imu, now: float) -> None:
@@ -1056,12 +1067,12 @@ class DriveNode(LeanNode):
             health_pub.gyro_row(now, up_s, imu, self.imu_enabled, self._imu_t),
         ])
 
-    def _monitor_slot(self, link) -> None:
+    def _monitor_slot(self, link, poller) -> None:
         """One object, one node, one SDO round trip (~2-4 ms); see canmon.MonitorPoller.step."""
         # idle=False: the loop already opened this iteration's sensor slot (WP-B1 d).
-        self._mon.step(lambda nid, idx: link.read(nid, idx, 0, timeout=0.05, idle=False))
-        self._bus_stats["monitor_reads"] = self._mon.reads
-        self._bus_stats["sdo_timeouts"] = self._mon.timeouts
+        poller.step(lambda nid, idx: link.read(nid, idx, 0, timeout=0.05, idle=False))
+        self._bus_stats["monitor_reads"] = self._mon.reads + self._mon_power.reads
+        self._bus_stats["sdo_timeouts"] = self._mon.timeouts + self._mon_power.timeouts
 
     def _edge(self, slot: str, what: tuple[str, int, str] | None) -> None:
         """Emit an operator event only when `slot` CHANGES (edges, never per tick). `what` is

@@ -158,7 +158,10 @@ def test_panel_node_has_no_horn_engine_and_takes_the_lamp_from_drive_status():
     fields = [ln.split() for ln in msg.read_text(encoding="utf-8").splitlines()
               if ln.strip() and not ln.lstrip().startswith("#")]
     # appended, never inserted; the bus voltages came after it (WP-P7 / emergency E5, 2026-11-16)
-    assert fields[-3:] == [["bool", "turning"], ["float32", "left_bus_v"], ["float32", "right_bus_v"]]
+    # and the drives' supply current and energy after those (2026-12-10)
+    assert fields[-7:] == [["bool", "turning"], ["float32", "left_bus_v"], ["float32", "right_bus_v"],
+                           ["float32", "left_cur_a"], ["float32", "right_cur_a"],
+                           ["float32", "left_energy_wh"], ["float32", "right_energy_wh"]]
 
 
 def test_wheels_turning_is_the_old_lamp_rule():

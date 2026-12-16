@@ -212,6 +212,16 @@ def test_can_monitoring():
           canmon.OBJECT_BY_KEY["bus_v"][3] == "i16")
     check("409Bh is decoded as INT32 per the manual",
           canmon.OBJECT_BY_KEY["cur_a"][3] == "i32")
+    check("409Dh is decoded as UINT32, 0.001 Wh",
+          canmon.OBJECT_BY_KEY["energy_wh"][3:5] == ("u32", 0.001)
+          and canmon.decode_int("u32", 0xFFFFFFFF) == 4294967295)
+    power = canmon.MonitorPoller([1, 2], canmon.POWER_OBJECTS)
+    power.values = pol.values  # as drive_node shares them
+    keys = [power.step(lambda n, i: 0xFFFFF63C if i == 0x409B else 1500)[:2] for _ in range(8)]
+    check("the power round reads the current 3x to the energy 1x, both drives, into the same values",
+          keys == [(n, k) for k in ("cur_a", "cur_a", "cur_a", "energy_wh") for n in (1, 2)]
+          and pol.values[2]["cur_a"]["value"] == -2.5
+          and pol.values[1]["energy_wh"]["value"] == 1.5, str(keys))
     check("a negative current decodes as regeneration",
           canmon._decode("i32", struct.pack("<i", -2500)) == -2500)
     check("an i16 sign bit is honoured",

@@ -117,6 +117,22 @@ def test_the_drives_summary_and_csv():
     assert lines[0] == ",".join(tl.DRIVE_COLUMNS) and len(lines) == 1 + len(t)
 
 
+def test_the_power_summary():
+    rows = [{"k": "power", "t": float(i), "cur_l": c, "cur_r": None, "wh_l": w, "wh_r": r}
+            for i, (c, w, r) in enumerate([(1.5, 10.0, 9.0), (-0.4, 10.5, 9.5), (2.0, 11.25, 0.1)])]
+    d = tl.power_summary(rows + [{"k": "tick", "t": 0.0}])
+    assert d["left"] == {"n": 3, "cur_min": -0.4, "cur_max": 2.0, "regen": 1, "wh": 1.25}
+    assert d["right"]["n"] == 0 and d["right"]["wh"] is None, "the counter restarted: no figure"
+    assert "drive supply" in tl.report(rows)
+    assert tl.power_summary([{"k": "tick"}]) == {} and "drive supply" not in tl.report([]), "an older log"
+
+
+def test_a_drive_status_reading_is_none_when_not_read_or_not_built():
+    from amr_line.line_follow_node import LineFollowNode as N
+    m = types.SimpleNamespace(left_cur_a=-0.12345, right_cur_a=float("nan"))
+    assert [N._reading(m, f) for f in ("left_cur_a", "right_cur_a", "left_energy_wh")] == [-0.123, None, None]
+
+
 def test_the_report_tool_runs(tmp_path):
     a_run(tmp_path).close()
     tool = str(ROOT / "tools" / "trip_report.py")
@@ -143,7 +159,8 @@ def node_over(world, log):
                                       right_motor_rpm=-1199.6, left_torque_pct=35.27,
                                       right_torque_pct=float("nan")),
         _wheels_t=0.0, wheels_fresh=float("inf"), _tl_route=None,
-        _tl_forks=tl.ForkCursor(),
+        _tl_forks=tl.ForkCursor(), _drives_fresh=lambda now: True, _tl_power=None,
+        _power={"cur_l": 1.25, "cur_r": -0.5, "wh_l": 3.0, "wh_r": None},
         _tl_tick=0, _tl_ready=None, _tl_failed=False, get_logger=lambda: types.SimpleNamespace(
             error=lambda m: pytest.fail(m), warn=lambda m: pytest.fail(m)))
     n.running = 0
@@ -191,6 +208,9 @@ def test_the_node_logs_a_whole_trip_every_fork_and_the_end(tmp_path):
     # The drives' measured values ride every tick; a NaN (not sent, not fresh) is written as null.
     assert {(r["rpm_l"], r["rpm_r"], r["tq_l"], r["tq_r"]) for r in ticks} == {(1200, -1200, 35.3, None)}
     assert "drives while RUNNING" in tl.report(rows)
+    # The supply readings are a row of their own, only when one changes.
+    assert [(r["cur_l"], r["cur_r"], r["wh_l"], r["wh_r"]) for r in rows if r["k"] == "power"] == [
+        (1.25, -0.5, 3.0, None)]
     assert "J-C" in tl.report(rows) and "armed" not in tl.fork_detail(rows, "J-C").split("\n")[0]
 
 

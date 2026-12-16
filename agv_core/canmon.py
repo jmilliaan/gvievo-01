@@ -43,6 +43,8 @@ OBJECTS = [
     (0x40A3, "inv_v", "Inverter voltage", "i16", 0.1, "V", SHOULD),
     # Negative current IS the regeneration case - the plan's F-05.
     (0x409B, "cur_a", "Main supply current", "i32", 0.001, "A", SHOULD),
+    # Counts up (UINT32); per trip it is the last reading minus the first (2026-12-10).
+    (0x409D, "energy_wh", "Energy consumption", "u32", 0.001, "Wh", SHOULD),
     (0x406B, "torque", "Torque monitor", "i16", 0.1, "%", SHOULD),
     # Rising load factor at constant duty = drivetrain drag, a dragging brake,
     # or a failing bearing. Good predictive signal.
@@ -65,6 +67,10 @@ OBJECTS = [
 ]
 
 OBJECT_BY_KEY = {o[1]: o for o in OBJECTS}
+
+# The second, short round-robin while moving: a full sweep then takes over 20 s, too slow to see
+# the supply current reverse under braking. Three current readings to one of the energy counter.
+POWER_OBJECTS = [OBJECT_BY_KEY[k] for k in ("cur_a", "cur_a", "cur_a", "energy_wh")]
 
 
 def _decode(ctype, payload):
