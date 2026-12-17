@@ -228,6 +228,49 @@ def reset_mls(link, node: int, log=print, settle_s: float = RESET_SETTLE_S, cloc
         link.router.pump(RESET_STEP_S)
 
 
+OBJ_TAPE_POLARITY = (0x202D, 5)     # 0 both (auto-detected), 1 north track only, 2 south track only
+OBJ_STATUS = (0x2022, 0)            # the TPDO1 status byte; bit 5 = the polarity in use (1 = south)
+POLARITY_NORTH = 1
+STATUS_POLARITY_BIT = 0x20
+
+
+def lock_polarity(link, node: int, log=print) -> bool:
+    """Profile mls.polarity_lock (2026-12-17, agv-02): the MLS reads north-up tape only (202Dh:05 = 1).
+    With 0 it picks the polarity itself, and a sensor that took south reads the north tape's negative
+    side lobes as two tracks ~21 mm apart (the ghost of 25 Nov, 11, 14 and 17 Dec; the SICK manual
+    8.4.5.2 and 8.4.5.4). First it logs the polarity the sensor took by itself since power-up (status
+    2022h bit 5), so the cause stays visible. Returns True when it wrote, so the caller resets the
+    sensor and the setting is in force from its start. Never raises: a sensor that does not answer
+    leaves the track reader to report it, as before."""
+    status = link.read(node, *OBJ_STATUS, idle=False)
+    now = link.read(node, *OBJ_TAPE_POLARITY, idle=False)
+    took = "?" if status is None else ("south" if status & STATUS_POLARITY_BIT else "north")
+    log(f"MLS node {node}: polarity in use before the lock {took}; 202Dh:05 tape polarity = {now}")
+    if now == POLARITY_NORTH:
+        return False
+    try:
+        ok, detail = link.write_sensor(node, *OBJ_TAPE_POLARITY, POLARITY_NORTH, 1, timeout=0.05)
+    except Exception as e:  # noqa: BLE001 - a refused or failed write must not stop the bus
+        ok, detail = False, repr(e)
+    log(f"MLS node {node}: 202Dh:05 = {POLARITY_NORTH} (north track only) "
+        + ("written" if ok else f"NOT written: {detail}"))
+    return bool(ok)
+
+
+def check_polarity(link, node: int, log=print) -> None:
+    """After the reset: is the lock in force? It is written again for this run if the sensor dropped it."""
+    after = link.read(node, *OBJ_TAPE_POLARITY, idle=False)
+    if after == POLARITY_NORTH:
+        log(f"MLS node {node}: 202Dh:05 = 1 after the reset: north track only")
+        return
+    log(f"MLS node {node}: WARNING 202Dh:05 = {after} after the reset (the sensor did not keep it); "
+        f"written again for this run")
+    try:
+        link.write_sensor(node, *OBJ_TAPE_POLARITY, POLARITY_NORTH, 1, timeout=0.05)
+    except Exception as e:  # noqa: BLE001
+        log(f"MLS node {node}: 202Dh:05 write failed: {e!r}")
+
+
 class MlsTrack:
     """Acquisition state for one MLS. Bus-thread only; `on_sample` is called
     from within the bus loop with every decoded sample."""

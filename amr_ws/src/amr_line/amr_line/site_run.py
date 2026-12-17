@@ -411,7 +411,7 @@ class SiteRun(TapeRun):
             # Frozen while held (2026-12-03): no chain order taken or armed, no fork judged.
             self._dbl_odo = self._odo_m
             return out
-        self._double_tick(s.get("nlcp"), s.get("tracks"))
+        self._double_tick(s.get("nlcp"), s.get("tracks"), s.get("polarity"))
         e = self._armed
         if e is not None and ("then" in e or "after" in e) and self.fault is None:
             self._chain_tick(e, s.get("nlcp"), s.get("tracks"))
@@ -430,7 +430,7 @@ class SiteRun(TapeRun):
         return any(n["S_fork"] - max(JUNCTION_BEFORE_M, pad) <= S <= n["S"] + max(JUNCTION_AFTER_M, pad)
                    for n in self.route.nodes if n["kind"] == "junction")
 
-    def _double_tick(self, nlcp, tracks):
+    def _double_tick(self, nlcp, tracks, polarity=None):
         """The doubled-tape guard (DOUBLE_TRACK_M). Only ever holds."""
         step = 0.0 if self._dbl_odo is None else max(0.0, self._odo_m - self._dbl_odo)
         self._dbl_odo = self._odo_m
@@ -448,7 +448,8 @@ class SiteRun(TapeRun):
                     self._dbl_seen = True
                     self._hold("double_track", f"the line sensor read two tracks for {self._dbl_m:.1f} m "
                                                f"where no junction is taught (S {self.S:.2f} m): it reads "
-                                               f"the tape double, so no junction can be trusted")
+                                               f"the tape double, so no junction can be trusted"
+                                               + (f" (sensor polarity {polarity})" if polarity else ""))
             return
         if nlcp == branch.SINGLE_NLCP or nlcp in branch.MULTI_NLCP:     # one track, or a few mm split
             self._dbl_clean_m += step

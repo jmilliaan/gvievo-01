@@ -858,3 +858,59 @@ def test_reset_at_start_resets_the_mls_alone_and_waits_with_the_heartbeat_going(
     assert settle <= link.pumped <= settle + 2 * step and settle >= 1.0, "boot-up plus the IMU's 640 ms init"
     assert link.keepalives >= settle / step - 1, "the PC heartbeat never pauses"
     assert logs and "reset_at_start" in logs[0]
+
+
+# ---- profile mls.polarity_lock: written at start (2026-12-17, agv-02 ghost track) ------------------------
+class _PolarityLink:
+    def __init__(self, polarity=0, status=0x20, keeps=True, answers=True):
+        self.values = {(0x202D, 5): polarity, (0x2022, 0): status}
+        self.writes, self.keeps, self.answers = [], keeps, answers
+
+    def read(self, node, index, sub=0, idle=True):
+        assert node == 10 and idle is False, "read from the bus thread, no idle slot"
+        return self.values.get((index, sub)) if self.answers else None
+
+    def write_sensor(self, node, index, sub, value, size, timeout=0.05):
+        from agv_core.drivers.canbus import guard
+        guard.check_sensor(index, sub)
+        self.writes.append((index, sub, value, size))
+        if self.keeps:
+            self.values[(index, sub)] = value
+        return True, ""
+
+
+def test_the_lock_is_written_and_the_polarity_the_sensor_took_is_logged():
+    link, logs = _PolarityLink(polarity=0, status=0x20), []
+    assert mls_track.lock_polarity(link, 10, log=logs.append) is True
+    assert link.writes == [(0x202D, 5, 1, 1)]
+    assert "before the lock south" in logs[0] and "202Dh:05 tape polarity = 0" in logs[0]
+    assert "written" in logs[1]
+
+
+def test_an_already_locked_sensor_is_not_written_again():
+    link, logs = _PolarityLink(polarity=1, status=0x00), []
+    assert mls_track.lock_polarity(link, 10, log=logs.append) is False
+    assert link.writes == [] and "before the lock north" in logs[0]
+
+
+def test_a_sensor_that_does_not_answer_is_written_once_and_nothing_raises():
+    link, logs = _PolarityLink(answers=False), []
+    mls_track.lock_polarity(link, 10, log=logs.append)
+    assert "before the lock ?" in logs[0] and len(link.writes) == 1
+
+
+def test_after_the_reset_a_dropped_lock_is_written_again_for_this_run():
+    link, logs = _PolarityLink(polarity=0, keeps=False), []
+    mls_track.check_polarity(link, 10, log=logs.append)
+    assert link.writes == [(0x202D, 5, 1, 1)] and "WARNING" in logs[0]
+    kept, logs2 = _PolarityLink(polarity=1), []
+    mls_track.check_polarity(kept, 10, log=logs2.append)
+    assert kept.writes == [] and "north track only" in logs2[0]
+
+
+def test_drive_node_locks_before_the_reset_and_checks_after_it():
+    import pathlib
+    src = (pathlib.Path(mls_track.__file__).parent / "drive_node.py").read_text()
+    a, b, c = (src.index(k) for k in ("lock_polarity(link", "reset_mls(link", "check_polarity(link"))
+    assert a < b < c
+    assert "config.MLS_RESET_AT_START or locked" in src, "a written lock is followed by a reset"

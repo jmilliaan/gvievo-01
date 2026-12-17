@@ -156,3 +156,11 @@ def test_a_late_but_real_take_of_j_n_is_not_stopped():
     w = Run(lap, start=4.0)
     assert w.until(2.2) is None and w.run.fault is None
     assert site_run.CHAIN_HEAD_LATE_M >= 0.08
+
+
+def test_the_double_track_hold_names_the_sensor_polarity():
+    w = Run(lambda o: ghosted(o, *lap(o)), start=4.0)
+    real = w.run.steer
+    w.run.steer = lambda s, f, held=False: real({**s, "polarity": "south"}, f, held=held)
+    out = w.until(2.0)
+    assert out[0] == "double_track" and "(sensor polarity south)" in out[1], out

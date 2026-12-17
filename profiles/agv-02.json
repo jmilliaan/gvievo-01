@@ -184,7 +184,7 @@
   "mls": {
     "variant": 4,
     "marker_codes": [1, 2, 3],
-    "polarity_lock": false,
+    "polarity_lock": true,
     "teach_lock": true,
     "event_clear": -1,
     "reset_at_start": true
