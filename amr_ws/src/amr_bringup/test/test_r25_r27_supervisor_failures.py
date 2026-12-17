@@ -260,3 +260,30 @@ def test_anything_else_missing_is_still_a_base_not_ready_fault():
         assert sv.reports == ["panel"]
     finally:
         restore()
+
+
+def test_the_drives_switching_on_after_the_reset_are_still_the_wait():
+    """2026-12-17 08:33:08 on AGV-1: the press, then Ready to switch on for a moment before Operation
+    enabled: one tick of FAULT BASE_NOT_READY. Within the settle time it stays STARTING; past it, FAULT."""
+    import amr_bringup.supervisor_node as node
+
+    sv, restore = _boot_sv("drives", True)
+    try:
+        sv._tick(40.0)
+        waiting = {"v": False}
+        node.rd.awaiting_safety_reset = lambda snap, now: waiting["v"]
+        sv._tick(41.0)                              # switching on: not the reset, not ready yet
+        assert sv.mode == fsm.STARTING and [m[0] for m in sv.modes] == [fsm.STARTING]
+        sv.snap.ready = True
+        sv._tick(41.5)
+        assert sv.modes[-1][0] == fsm.IDLE
+        sv2, restore2 = _boot_sv("drives", True)
+        try:
+            sv2._tick(40.0)
+            node.rd.awaiting_safety_reset = lambda snap, now: False
+            sv2._tick(40.0 + node.rd.SAFETY_RESET_SETTLE_S + 0.1)
+            assert sv2.modes[-1][0] == fsm.FAULT and sv2.modes[-1][3] == "BASE_NOT_READY"
+        finally:
+            restore2()
+    finally:
+        restore()
