@@ -359,11 +359,14 @@ def _rows() -> tuple[Alarm, ...]:
           "driven past. Never resumes by itself; Start is refused while the stream is down."),
         a("LINE_DOUBLE_TRACK", WARN, "start_button", "Stopped: the line sensor reads the tape double",
           "Check the line sensor: it must show ONE track on plain tape. If it shows two tracks close "
-          "together, restart the AGV service with the AGV standing on the tape (the sensor is reset at "
-          "start), then press Start. Start re-checks and stops again at once while it still reads double.",
+          "together, switch the AGV OFF and ON (a power cycle; a service restart or sensor reset does not "
+          "clear it), standing on the tape, then press Start. Start re-checks and stops again at once "
+          "while it still reads double.",
           "Line layer hold cause 'double_track' (2026-12-17, AGV-2 BTU4 turned towards STU at J-S): two "
           "or more tracks for 1 m of travel away from every taught junction, or any after such a stop "
-          "until 0.5 m of one clean track. No junction order can be judged on a doubled tape."),
+          "until 0.5 m of one clean track. No junction order can be judged on a doubled tape. Only a "
+          "power cycle of the MLS clears it: an NMT reset does not, and the north polarity lock did not "
+          "prevent it (AGV-2 14:17, 2026-12-17)."),
         a("POSITION_UNSURE", WARN, "start_button", "Stopped: not sure enough where it is on the tape",
           "Check the AGV is clear of any released trolley, then press Start to pivot.",
           "Line layer hold cause 'position' (tracked plan 4, 2026-11-06): before a mid-line U-turn with "
