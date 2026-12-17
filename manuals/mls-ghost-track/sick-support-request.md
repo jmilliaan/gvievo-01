@@ -37,8 +37,15 @@ We use the MLS line guidance sensor on two AGVs at the same site, connected over
   - 17 Dec 14:17 happened with 202Dh:05 = 1 (north only) already set. The live polarity bit read north throughout, so polarity detection does not explain it.
 - AGV 1 (a second MLS of the same type, at the same site): 17 Dec 13:51, after an unexpected power loss. The pair was 13-20 mm apart. It cleared after the next power-up, at 14:03.
   - AGV 1's sensor runs variant 3 (Standard enhanced), so the symptom appears with variant 3 and with variant 4.
-  - Its other settings, from a bench read on 2 Oct: min. level 300, offset 0, not flipped. On tape: field level about 1,560 (track level 5); background field at most 33.
-  - We will send AGV 1's serial number and firmware version separately.
+  - Read by SDO on 17 Dec: order number 1104468, revision 0x00000007, serial 26120062 (AGV 2: 26280065).
+    Min. level 300, 202Dh:01/02 30/30 %, offset 0, not flipped, markers on, teach key locked, 202Dh:05 = 1.
+    On tape: field level about 1,500 (track level 5), one track. So the symptom does not follow the variant
+    or these settings.
+  - AGV 1 had a latched magnetic-field event (2080h:02 = 2, 2080h:04 = 1). It was probably latched at its
+    last start, when our software also logged a weak field right after the NMT reset.
+  - With 202Dh:05 = 1 (north only), the TPDO1 polarity bit still read south on a few readings:
+    7 of 1,427 on AGV 2 (14:17) and 14 of 16,881 on AGV 1 (15:34). Is that expected?
+  - We will send both sensors' firmware version strings (100Ah) separately.
 - On other days, the same sensors powered up normally and read one track all day.
 - A test on 17 Dec could not reproduce it with a warm sensor: two power cycles, one with the sensor over tape and one over bare floor, both read one track.
 
