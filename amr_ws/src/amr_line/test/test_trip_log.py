@@ -118,11 +118,17 @@ def test_the_drives_summary_and_csv():
 
 
 def test_the_power_summary():
-    rows = [{"k": "power", "t": float(i), "cur_l": c, "cur_r": None, "wh_l": w, "wh_r": r}
-            for i, (c, w, r) in enumerate([(1.5, 10.0, 9.0), (-0.4, 10.5, 9.5), (2.0, 11.25, 0.1)])]
+    rows = [{"k": "power", "t": float(i), "cur_l": c, "cur_r": None, "wh_l": w, "wh_r": r, "v_l": v}
+            for i, (c, w, r, v) in enumerate([(1.5, 10.0, 9.0, 51.2), (-0.4, 10.5, 9.5, 52.4),
+                                              (2.0, 11.25, 0.1, 49.8)])]
     d = tl.power_summary(rows + [{"k": "tick", "t": 0.0}])
-    assert d["left"] == {"n": 3, "cur_min": -0.4, "cur_max": 2.0, "regen": 1, "wh": 1.25}
+    assert d["left"] == {"n": 3, "cur_min": -0.4, "cur_max": 2.0, "regen": 1, "wh": 1.25,
+                         "v_min": 49.8, "v_max": 52.4}
     assert d["right"]["n"] == 0 and d["right"]["wh"] is None, "the counter restarted: no figure"
+    assert d["right"]["v_min"] is None, "no voltage read on that side"
+    assert "49.8" in tl.report(rows), "the sag is in the report"
+    old = [{k: v for k, v in r.items() if k != "v_l"} for r in rows]
+    assert tl.power_summary(old)["left"]["v_min"] is None, "a log from before 2026-12-17"
     assert "drive supply" in tl.report(rows)
     assert tl.power_summary([{"k": "tick"}]) == {} and "drive supply" not in tl.report([]), "an older log"
 
@@ -160,7 +166,7 @@ def node_over(world, log):
                                       right_torque_pct=float("nan")),
         _wheels_t=0.0, wheels_fresh=float("inf"), _tl_route=None,
         _tl_forks=tl.ForkCursor(), _drives_fresh=lambda now: True, _tl_power=None,
-        _power={"cur_l": 1.25, "cur_r": -0.5, "wh_l": 3.0, "wh_r": None},
+        _power={"cur_l": 1.25, "cur_r": -0.5, "v_l": 51.3, "v_r": None, "wh_l": 3.0, "wh_r": None},
         _tl_tick=0, _tl_ready=None, _tl_failed=False, get_logger=lambda: types.SimpleNamespace(
             error=lambda m: pytest.fail(m), warn=lambda m: pytest.fail(m)))
     n.running = 0
@@ -209,8 +215,8 @@ def test_the_node_logs_a_whole_trip_every_fork_and_the_end(tmp_path):
     assert {(r["rpm_l"], r["rpm_r"], r["tq_l"], r["tq_r"]) for r in ticks} == {(1200, -1200, 35.3, None)}
     assert "drives while RUNNING" in tl.report(rows)
     # The supply readings are a row of their own, only when one changes.
-    assert [(r["cur_l"], r["cur_r"], r["wh_l"], r["wh_r"]) for r in rows if r["k"] == "power"] == [
-        (1.25, -0.5, 3.0, None)]
+    assert [(r["cur_l"], r["cur_r"], r["v_l"], r["v_r"], r["wh_l"], r["wh_r"])
+            for r in rows if r["k"] == "power"] == [(1.25, -0.5, 51.3, None, 3.0, None)]
     assert "J-C" in tl.report(rows) and "armed" not in tl.fork_detail(rows, "J-C").split("\n")[0]
 
 

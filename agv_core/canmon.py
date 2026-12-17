@@ -71,6 +71,20 @@ OBJECT_BY_KEY = {o[1]: o for o in OBJECTS}
 # The second, short round-robin while moving: a full sweep then takes over 20 s, too slow to see
 # the supply current reverse under braking. Three current readings to one of the energy counter.
 POWER_OBJECTS = [OBJECT_BY_KEY[k] for k in ("cur_a", "cur_a", "cur_a", "energy_wh")]
+# With TPDO3 live on every drive (supply-tpdo3-plan.md) the current comes by PDO at 10 Hz, and the
+# power round keeps only the energy counter, which TPDO3 has no room for.
+ENERGY_OBJECTS = [OBJECT_BY_KEY["energy_wh"]]
+
+
+def store_supply(poller, node, volts, amps):
+    """A TPDO3 reading into the monitor's store as bus_v / cur_a, in the objects' raw units, so
+    snapshot() thresholds, the supply event and DriveStatus see it like an SDO read. NaN or None
+    is skipped: a missing PDO value never overwrites a real SDO one."""
+    for key, value in (("bus_v", volts), ("cur_a", amps)):
+        if value is None or value != value:
+            continue
+        scale = OBJECT_BY_KEY[key][4]
+        poller.store(node, key, int(round(value / scale)))
 
 
 def _decode(ctype, payload):
