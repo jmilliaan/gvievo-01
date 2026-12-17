@@ -691,7 +691,8 @@ def test_supply_pdo_on_maps_tpdo3_inside_prepare_on_both_drives():
     assert link.state == STANDBY and link.supply_pdo_nodes == {1, 2}
     for n in (1, 2):
         w = _tpdo3_writes(bus, n)
-        assert w[0] == (0x1802, 1, 0x80000380 + n) and w[-1] == (0x1802, 1, 0x380 + n), "disable first, enable last"
+        assert w[0] == (0x1802, 1, 0x80000380 + n), "disable first"
+        assert w[-1] == (0x1802, 1, 0x380 + n), "enable last"
         assert (0x1A02, 1, 0x40A40010) in w and (0x1A02, 2, 0x409B0020) in w
         assert (0x1802, 3, 1000) in w and (0x1802, 5, 100) in w, "inhibit = event timer = 100 ms"
     # Mapped while pre-operational: after the NMT pre-op and before the NMT start of the drives.
@@ -727,7 +728,8 @@ def test_tpdo3_frames_decode_through_the_router_and_go_nan_when_stale():
     bus = FakeBus()
     link = _link(bus)
     link.supply_pdo_ms = 100
-    bus.rx.append(can.Message(arbitration_id=0x381, data=struct.pack("<hi", 513, -7250), is_extended_id=False))
+    frame = struct.pack("<hi", 513, -7250)
+    bus.rx.append(can.Message(arbitration_id=0x381, data=frame, is_extended_id=False))
     bus.rx.append(can.Message(arbitration_id=0x382, data=b"\x01\x02", is_extended_id=False))  # short
     link.router.pump(0.01)
     t1, t2 = link.telemetry[1], link.telemetry[2]
