@@ -339,6 +339,9 @@ def base_actions(s: Snapshots) -> dict:
 
 
 SAFETY_RESET_WAIT = "waiting for the safety reset: press the safety reset on the cabinet"
+# After the reset the drives pass Ready to switch on / Switched on before drive_node powers them, for a
+# fraction of a second (2026-12-17 08:33:08: one FAULT tick). Boot keeps waiting through that.
+SAFETY_RESET_SETTLE_S = 5.0
 
 
 def awaiting_safety_reset(s: Snapshots, now: float, fresh_s: float = 1.0) -> bool:
