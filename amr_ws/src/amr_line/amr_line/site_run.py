@@ -71,6 +71,24 @@ CHAIN_TAKE_MAX_M = 0.8
 # before its own: it stands again. 2026-11-25, AGV-2: a ghost second track from J-BMERGE past ATT armed
 # J-N's order at ATT and its end used it 5.3 m early; J-S's order then faulted 0.80 m on.
 CHAIN_EARLY_M = 1.0
+# A chain's first order still standing at its own node: the next fork is right there (J-N's node S 27.98,
+# J-S's fork S 28.11 on site 103), and the standing order would steer at it. 2026-12-17, AGV-2, BTU4: J-N's
+# LEFT was never taken (the MLS read the tape double) and turned the AGV left at J-S, towards STU; the
+# 1 m ORDER_UNUSED_M check fired 0.5 m past J-S. Now it stops at the node, before the next fork opens.
+CHAIN_HEAD_LATE_M = 0.10  # good trips took J-N up to S 28.03 (node 27.98), 2026-12-10..16
+# The line sensor reading one tape as two (the MLS "ghost" track, ~20-25 mm apart: 2026-11-25 and
+# 2026-12-17, AGV-2). Two or more tracks for DOUBLE_TRACK_M of wheel travel away from every taught
+# junction (JUNCTION_BEFORE_M before its fork to JUNCTION_AFTER_M past its node, wider with sigma) hold
+# the trip: no fork can be judged on a doubled tape. Once seen, the trip stays suspicious until
+# DOUBLE_CLEAR_M of one clean track: until then ANY multi-track reading holds, junctions included.
+DOUBLE_TRACK_M = 1.0
+# Only tracks at least this far apart count: the ghost reads ~20-25 mm apart, while worn or patched tape
+# reads 6-9 mm apart for about a metre on good trips (ROW3 S 38.3-38.9, STU S 31.8-32.4). Replayed on
+# every stored AGV-2 trip (2026-12-10..17): 12 mm holds the three ghost trips (11, 14, 17 Dec) and no other.
+DOUBLE_MIN_SEP_MM = 12.0
+DOUBLE_CLEAR_M = 0.5
+JUNCTION_BEFORE_M = 0.5
+JUNCTION_AFTER_M = 1.0
 # How close to the taught U-turn a tape end may come and still be it.
 TAPE_END_MARGIN_M = 0.5
 # A trip starts at HOME: the locator within this of HOME's taught S (job._site_at_home).
@@ -179,6 +197,10 @@ class SiteRun(TapeRun):
         self._overruled = None                      # the wrong-branch text already logged as overruled
         self._step_ok = False
         self._multi_now = False
+        self._dbl_m = 0.0                           # multi-track travel away from junctions (DOUBLE_TRACK_M)
+        self._dbl_clean_m = 0.0                     # one-track travel since the last multi-track reading
+        self._dbl_seen = False                      # a doubled tape held this trip, not yet cleared
+        self._dbl_odo = None                        # _odo_m at the last steer, for the per-tick travel
         self.decisions = []                         # (S, sigma, text): the trip's log
         # (S, r/min): where the envelope must be down to what speed. A zone's end is a point only
         # down to the zone that starts there, if any (HIGH -> NORMAL+ on one straight). A junction
@@ -387,7 +409,9 @@ class SiteRun(TapeRun):
         out = super().steer(sensor, followed_mm, held=held)
         if held:
             # Frozen while held (2026-12-03): no chain order taken or armed, no fork judged.
+            self._dbl_odo = self._odo_m
             return out
+        self._double_tick(s.get("nlcp"), s.get("tracks"))
         e = self._armed
         if e is not None and ("then" in e or "after" in e) and self.fault is None:
             self._chain_tick(e, s.get("nlcp"), s.get("tracks"))
@@ -397,6 +421,41 @@ class SiteRun(TapeRun):
                 self._watches.remove(w)
                 self._fork_done(report)
         return out
+
+    def _near_junction(self, S):
+        """Inside a taught junction's own stretch, where two tracks are the junction."""
+        if S is None:
+            return True             # no ruler: the double-track check cannot place itself, it waits
+        pad = 3.0 * self._sigma()
+        return any(n["S_fork"] - max(JUNCTION_BEFORE_M, pad) <= S <= n["S"] + max(JUNCTION_AFTER_M, pad)
+                   for n in self.route.nodes if n["kind"] == "junction")
+
+    def _double_tick(self, nlcp, tracks):
+        """The doubled-tape guard (DOUBLE_TRACK_M). Only ever holds."""
+        step = 0.0 if self._dbl_odo is None else max(0.0, self._odo_m - self._dbl_odo)
+        self._dbl_odo = self._odo_m
+        pos = [t["pos_mm"] for t in tracks or () if t.get("pos_mm") is not None]
+        if nlcp in branch.MULTI_NLCP and len(pos) >= 2 and max(pos) - min(pos) >= DOUBLE_MIN_SEP_MM:
+            self._dbl_clean_m = 0.0
+            if self._dbl_seen:
+                if step > 0.0 and self.hold_req is None and self.fault is None:
+                    self._hold("double_track", "the line sensor still reads the tape double since the last "
+                                               "stop for it")
+                return
+            if not self._near_junction(self.S):
+                self._dbl_m += step
+                if self._dbl_m >= DOUBLE_TRACK_M and self.hold_req is None and self.fault is None:
+                    self._dbl_seen = True
+                    self._hold("double_track", f"the line sensor read two tracks for {self._dbl_m:.1f} m "
+                                               f"where no junction is taught (S {self.S:.2f} m): it reads "
+                                               f"the tape double, so no junction can be trusted")
+            return
+        if nlcp == branch.SINGLE_NLCP or nlcp in branch.MULTI_NLCP:     # one track, or a few mm split
+            self._dbl_clean_m += step
+            if self._dbl_clean_m >= DOUBLE_CLEAR_M:
+                if self._dbl_seen:
+                    self._decide(f"line sensor reads one track again for {DOUBLE_CLEAR_M:g} m")
+                self._dbl_m, self._dbl_seen = 0.0, False
 
     def _fork_done(self, r):
         r["S"], r["sigma"] = self.S, self._sigma()
@@ -576,6 +635,13 @@ class SiteRun(TapeRun):
                 return
             self._armed, self._early_fork = None, False
             self._decide(f"order {e['order']} taken at {e['id']}")
+            return
+        if "then" in e and S is not None and S > e["S_node"] + max(CHAIN_HEAD_LATE_M, 3.0 * sigma):
+            nxt = self.route.events[self._next] if self._next < len(self.route.events) else {}
+            self.fault = (f"order {e['order']} for {e['id']} not taken by its node (S {S:.2f} m) with "
+                          f"{e['then']}'s fork next at S {nxt.get('S_fork', float('nan')):.2f} m: stopped "
+                          f"before {e['then']} would follow the wrong order; check the line sensor, MANUAL, "
+                          f"jog back, Reset")
             return
         if S is None or S <= e["S_node"] + max(ORDER_UNUSED_M, 3.0 * sigma):
             return

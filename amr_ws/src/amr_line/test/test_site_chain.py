@@ -247,7 +247,9 @@ def test_a_fork_well_before_j_n_does_not_take_the_chain_and_the_real_one_does():
 def test_a_chain_whose_only_fork_came_too_early_faults_instead_of_taking_it_late():
     plain = [(o, 2, [0]) for o, _n, _t in READINGS if o > 0.0]
     run, _seen = drive(readings=ghost_then(plain), start=GHOST_AT + 0.5)
-    assert run.fault is not None and "not used at its fork" in run.fault, run.fault
+    # Since 2026-12-17 (CHAIN_HEAD_LATE_M) the standing order stops the run at J-N's node, before J-S's fork,
+    # instead of ORDER_UNUSED_M past it.
+    assert run.fault is not None and "not taken by its node" in run.fault, run.fault
     texts = [t for _S, _s, t in run.decisions]
     assert not any("taken at J-N" in t for t in texts), texts
 
