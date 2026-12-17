@@ -195,3 +195,68 @@ def test_children_get_the_supervisor_directories(monkeypatch):
     env = Supervisor._env(sv)
     assert env["AMR_STATE_DIR"] == "/data/amr" and env["AMR_MAPS_DIR"] == "/data/maps"
     assert env["PATH"] == os.environ["PATH"]
+
+
+def _boot_sv(missing, waiting):
+    import amr_bringup.supervisor_node as node
+
+    class Snap:
+        ready = False
+
+        @staticmethod
+        def mux_acknowledged(gen, now):
+            return True
+
+    sv = fake()
+    sv._lock = __import__("threading").RLock()
+    sv.mode, sv.reason, sv.fault_code, sv.generation = fsm.STARTING, "", "", 1
+    sv.groups = {}
+    sv.snap = Snap()
+    sv._boot_deadline = 30.0
+    sv._auto_enter_line = lambda: None
+    sv._boot_reported, sv.reports = False, []
+    sv._boot_report = lambda now, m: sv.reports.append(m)
+    sv._reap = lambda now: None
+
+    def _set(mode, phase="", reason="", fault=""):
+        sv.modes.append((mode, phase, reason, fault))
+        sv.mode, sv.reason = mode, reason
+
+    sv._set = _set
+    for name in ("_tick", "_enter_idle_if_base_ready"):
+        setattr(sv, name, types.MethodType(getattr(Supervisor, name), sv))
+    patch = {"base_ready": lambda snap, now: snap.ready,
+             "base_missing": lambda snap, now: "" if snap.ready else missing,
+             "awaiting_safety_reset": lambda snap, now: waiting and not snap.ready}
+    saved = {k: getattr(node.rd, k) for k in patch}
+    for k, v in patch.items():
+        setattr(node.rd, k, v)
+    return sv, lambda: [setattr(node.rd, k, v) for k, v in saved.items()]
+
+
+def test_boot_waits_for_the_safety_reset_in_starting_then_goes_on():
+    """2026-12-17 (owner): the safety reset after every power-up is not a FAULT. STARTING says what to
+    press; nothing but the base becoming ready moves it on, and then IDLE and BOOT_READY as before."""
+    sv, restore = _boot_sv("drives", True)
+    try:
+        sv._tick(10.0)
+        assert sv.modes == []
+        sv._tick(31.0)
+        sv._tick(500.0)
+        assert [m[0] for m in sv.modes] == [fsm.STARTING] and "safety reset" in sv.modes[0][2]
+        assert sv.reports == [] and sv.mode == fsm.STARTING
+        sv.snap.ready = True
+        sv._tick(501.0)
+        assert sv.modes[-1][0] == fsm.IDLE and sv.reports == [""]
+    finally:
+        restore()
+
+
+def test_anything_else_missing_is_still_a_base_not_ready_fault():
+    sv, restore = _boot_sv("panel", False)
+    try:
+        sv._tick(31.0)
+        assert sv.modes[-1][0] == fsm.FAULT and sv.modes[-1][3] == "BASE_NOT_READY"
+        assert sv.reports == ["panel"]
+    finally:
+        restore()
