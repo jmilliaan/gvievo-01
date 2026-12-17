@@ -109,6 +109,7 @@ class Snapshots:
         self.drives_ok = False
         self.drive_link = ""
         self.drive_fault = False
+        self.drive_states = ("", "")
         self.run_power = False
         self.line_power = False
         self.wheels_t = None
@@ -146,6 +147,7 @@ class Snapshots:
             )
             self.drive_link = str(m.link_state)
             self.drive_fault = drive_state.has_fault(str(m.left_state), str(m.right_state))
+            self.drive_states = (str(m.left_state), str(m.right_state))
 
     def on_wheels(self, m) -> None:
         with self._lock:
@@ -334,6 +336,23 @@ def base_actions(s: Snapshots) -> dict:
         "wheel feedback": drives,
         "mux": "call the engineer: the command mux did not start",
     }
+
+
+SAFETY_RESET_WAIT = "waiting for the safety reset: press the safety reset on the cabinet"
+
+
+def awaiting_safety_reset(s: Snapshots, now: float, fresh_s: float = 1.0) -> bool:
+    """The base is up except that the safety chain holds the drives (Switch on disabled on a fresh
+    report, no drive fault): the state after every power-up until a person presses the cabinet's
+    safety reset. Boot waits for that press in STARTING instead of calling it a FAULT. Anything else
+    missing (mux, panel, a dead bus, a drive fault) is not this, and stays a BASE_NOT_READY fault.
+    It only names what is awaited: the reset itself is the safety circuit's, never software's."""
+    missing = set(filter(None, base_missing(s, now, fresh_s).split(", ")))
+    with s._lock:
+        fresh = s.drives_t is not None and now - s.drives_t <= fresh_s
+        held = fresh and not s.drive_fault and all(
+            st == drive_state.SWITCH_ON_DISABLED for st in s.drive_states)
+    return held and "drives" in missing and missing <= {"drives", "wheel feedback"}
 
 
 def base_ready(s: Snapshots, now: float, health: bool = True) -> bool:

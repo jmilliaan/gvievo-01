@@ -1258,6 +1258,12 @@ class Supervisor(LeanNode):
         self._reap(now)
         if self.mode == fsm.STARTING:
             if not self._enter_idle_if_base_ready(now) and now > self._boot_deadline:
+                if rd.awaiting_safety_reset(self.snap, now):
+                    # Every power-up (2026-12-17, owner): not a fault. Stay STARTING and say what to
+                    # press; IDLE, LINE and BOOT_READY follow by themselves after the reset.
+                    if self.reason != rd.SAFETY_RESET_WAIT:
+                        self._set(fsm.STARTING, "", rd.SAFETY_RESET_WAIT)
+                    return
                 missing = rd.base_missing(self.snap, now)
                 self._boot_report(now, missing)
                 self._set(fsm.FAULT, "base not ready", missing, "BASE_NOT_READY")
