@@ -745,8 +745,8 @@ class SiteRun(TapeRun):
                 # trusted; a held release goes the moment it is again (I am at, the locator back).
                 doubt = self.position_needed or self._loc_why(self.p.sigma_junction_m)
                 if doubt:
-                    if z.get("kept") != doubt:
-                        z["kept"] = doubt
+                    if not z.get("kept"):              # once per hold: sigma in the text varies by tick
+                        z["kept"] = True
                         self._decide(f"zone {z['zone']}: past its end by S {S:.2f} m, but the position is "
                                      f"not trusted ({doubt}): kept until it is ({z['rid']})", WARN)
                     continue

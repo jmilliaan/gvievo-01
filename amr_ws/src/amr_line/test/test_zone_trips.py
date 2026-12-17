@@ -245,7 +245,7 @@ def test_a_manual_jog_past_the_zone_end_with_the_locator_lost_keeps_the_grant(tm
     _jog(w, z["S_out"] - w.S + 1.0)                 # the jog pushes S past S_out on wheel travel
     w.drive(1.0, panel_auto=False)
     assert w.S > z["S_out"] and w.zone("OUT") == (rid, zmod.GRANTED)
-    assert any("not trusted" in d[2] for d in w.job.tape.decisions)
+    assert sum("not trusted" in d[2] for d in w.job.tape.decisions) == 1, "logged once"
 
 
 def test_a_long_jog_alone_is_doubt_enough(tmp_path):
