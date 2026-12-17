@@ -81,7 +81,16 @@ from amr_base.diff_drive import Geometry, forward, profile_geometry
 from amr_base.lean_node import LeanNode, UiThrottle, run
 from amr_base.marker_events import MarkerDetector
 from amr_base.mls_imu import ImuSample, MlsImu
-from amr_base.mls_track import ERROR, WARN, MlsTrack, RateLimit, TrackSample
+from amr_base.mls_track import (
+    ERROR,
+    WARN,
+    MlsTrack,
+    RateLimit,
+    TrackSample,
+    check_polarity,
+    lock_polarity,
+    reset_mls,
+)
 
 # /amr/line_marker (mls-marker-plan 5.4): every marker is a message, none may be dropped
 # behind a newer one, and a replayed old one must never look new (EVENT_STREAM).
@@ -426,6 +435,13 @@ class DriveNode(LeanNode):
             link.pc_node, link.pc_heartbeat_s = self.pc_node, self.pc_hb_s
         self._log(f"bus up on {how} at {config.CAN_BITRATE // 1000} kbps, profile {config.PROFILE_NAME}")
         link.enable_heartbeat(config.CAN_HEARTBEAT_MS)
+        # Polarity lock first (profile mls.polarity_lock, 2026-12-17): a written lock takes effect from
+        # the sensor reset that follows it.
+        locked = bool(config.MLS_POLARITY_LOCK) and lock_polarity(link, config.SENSOR_NODE, self._log)
+        if locked:
+            reset_mls(link, config.SENSOR_NODE, self._log)
+        if config.MLS_POLARITY_LOCK:
+            check_polarity(link, config.SENSOR_NODE, self._log)
         imu = None
         if self.imu_enabled:
             imu = MlsImu(

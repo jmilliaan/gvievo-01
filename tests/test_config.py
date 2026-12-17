@@ -269,9 +269,10 @@ def test_config_profile():
           load_with(lambda d: d["panel"].update(start_hold_s=0.0)) is None, "refused")
     # Line sensor (mls-marker-plan, 2026-10-09): markers off until the bench passes.
     # 2026-10-23: markers are always on; no profile switch, so no MLS_MARKERS name either.
-    check("the MLS is expected on variant 3 with codes 1-3, markers always on",
+    # 2026-12-17: polarity locked to north (the BTU17 ghost track; owner decision, site 103 is north-up).
+    check("the MLS is expected on variant 3 with codes 1-3, markers always on, polarity locked",
           config.MLS_VARIANT == 3 and not hasattr(config, "MLS_MARKERS")
-          and config.MLS_MARKER_CODES == [1, 2, 3] and config.MLS_POLARITY_LOCK is False,
+          and config.MLS_MARKER_CODES == [1, 2, 3] and config.MLS_POLARITY_LOCK is True,
           f"{config.MLS_VARIANT} {config.MLS_MARKER_CODES}")
     refuses("an MLS variant outside 2006h:01's 0..7 is refused",
             lambda d: d["mls"].update(variant=8), "mls.variant")

@@ -537,13 +537,20 @@ class TapeRun:
         self.events.append((INFO, msg))
         return True, msg
 
-    def steer(self, sensor, followed_mm):
-        """The fork scan, then the branch choice. Returns (choice, high)."""
+    def steer(self, sensor, followed_mm, held=False):
+        """The fork scan, then the branch choice. Returns (choice, high).
+
+        held: the vehicle is held (HOLD, or the warning before a resume): the MLS does not touch the
+        junction state - no ForkPassed from #LCP, no track choice - so a stop on a split decides
+        nothing there (2026-12-03, AGV-2 BTU5: a protective-field stop on J-N's split took J-N on one
+        flickering track and handed J-N's other tape to J-S as a wrong fork; ported 2026-12-17)."""
         nlcp = (sensor or {}).get("nlcp")
         if nlcp in MULTI_NLCP:
             self._multi_at = self._odo_m
         if (sensor or {}).get("has_track") and sensor.get("track_level") is not None:
             self._level = sensor["track_level"]
+        if held:
+            return self.branch.ladder.intent(), self.high
         self._branch_scan(nlcp)
         was = self.branch.unhonoured
         _, choice = self.branch.choose(nlcp, (sensor or {}).get("tracks"), followed_mm)

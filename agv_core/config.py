@@ -289,9 +289,11 @@ mls.*  (SICK MLS line sensor, can.sensor_node; manuals/mls-marker-plan.md)
     mission's choice (high_zone, marker_run), not the profile's.
     marker_codes lists the codes laid on the floor (1-3 with the MLSE-0200,
     15 mm markers); any other code read is a reject, counted, never an event.
-    polarity_lock expects 202Dh:05 = 1 (only north track seen): leave false until
-    a full lap has shown north-up tape everywhere, because south-up track
-    becomes invisible with it. teach_lock expects 2029h = 1 (keypad locked).
+    polarity_lock: 202Dh:05 = 1 (only north track seen). Since 2026-12-17 drive_node also WRITES it at
+    every start when true, before the sensor reset, and logs the polarity the sensor had taken by
+    itself (agv-02: a sensor that took south read the north tape double, the ghost track). Only for a
+    site with north-up tape everywhere: south-up track becomes invisible with it (owner, 2026-12-17:
+    site 103 has no south tape and no markers). teach_lock expects 2029h = 1 (keypad locked).
 
     event_clear (manuals/mls-diagnostics-plan.md E2): the value drive_node writes to
     2080h:01 to reset the sensor's latched event flag after reading its cause, or

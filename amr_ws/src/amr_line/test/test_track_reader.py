@@ -94,3 +94,15 @@ def test_the_node_reads_the_floor_from_the_vehicle_profile():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_the_sensor_dict_carries_the_polarity():
+    """2026-12-17: the trip log and the double-track hold say which polarity the MLS reads."""
+    r = tk.TrackReader(timeout_s=0.1, min_hz=10)
+    assert r.sensor()["polarity"] == ""
+    m = msg(1)
+    m.track_level, m.polarity = 7, "south"
+    r.update(m, 10.0)
+    assert r.sensor()["polarity"] == "south"
+    del m.polarity                      # an amr_interfaces from before the field
+    assert r.sensor()["polarity"] == ""

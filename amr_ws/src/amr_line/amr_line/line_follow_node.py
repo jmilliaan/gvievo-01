@@ -1207,7 +1207,7 @@ class LineFollowNode(LeanNode):
         log.add("tick", t=round(now, 3), job=lj.STATE_NAMES[state], reason=job.reason, hold=job.hold_cause,
                 engine=d.get("state", ""), nlcp=sensor.get("nlcp"),
                 tracks=[x.get("pos_mm") for x in sensor.get("tracks") or ()],
-                level=sensor.get("track_level"),
+                level=sensor.get("track_level"), pol=sensor.get("polarity") or None,
                 has_track=d.get("has_track"), e_used=d.get("e_used"), followed=job.f.followed_mm,
                 v_base=d.get("v_base"), left=round(left, 1), right=round(right, 1),
                 wl=None if w is None else round(w.left_vel_rad_s, 3),

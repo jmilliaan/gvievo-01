@@ -109,10 +109,11 @@ class TrackReader:
         # nlcp drives the branch ladder's ForkPassed contact and track_level the
         # U-turn's reacquisition test (2026-10-02, mission engine).
         return {"tracks": tracks, "has_track": bool(tracks),
-                "nlcp": int(m.nlcp), "track_level": int(m.track_level)}
+                "nlcp": int(m.nlcp), "track_level": int(m.track_level),
+                "polarity": str(getattr(m, "polarity", "") or "")}       # "north" | "south" (2026-12-17)
 
     def nlcp(self):
         return 0 if self.last is None else int(self.last.nlcp)
 
 
-NO_TRACK = {"tracks": [], "has_track": False, "nlcp": 0, "track_level": None}
+NO_TRACK = {"tracks": [], "has_track": False, "nlcp": 0, "track_level": None, "polarity": ""}
