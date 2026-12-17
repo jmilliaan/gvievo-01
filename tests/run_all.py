@@ -45,6 +45,7 @@ MODULES = [
     "test_fsio",
     "test_fsutil",
     "test_vehicles",
+    "test_supply_pdo",
 ]
 
 # 869 + 24 (2026-09-19): test_mls added with the restored read_mls.py decoders
@@ -183,7 +184,12 @@ MODULES = [
 # - 111 (2026-12-16, owner): RFID removed. test_rfid - 82 (module deleted); test_mission - 30
 #   (schema v3: the tag table, branch_latch, destinations and max_tag_gap_m are gone, the three keys
 #   refused by name; line-a deleted); test_config + 1 (a leftover rfid section refused).
-EXPECTED_CHECKS = 904
+# + 42 (2026-12-17): test_supply_pdo - TPDO3 supply V/A layout, steps, guard, decode, bench judge;
+#   canload exact frame bits (stuffing, CRC-15), load and projection, listen-only source checks.
+# + 10 (2026-12-17): can.supply_pdo_ms refusals (test_config 5); canmon.store_supply and the
+#   energy-only round (test_supply_pdo 5).
+# + 5 (2026-12-17): test_supply_pdo - the TPDO3 free check (factory default 4000 0380h + node is free).
+EXPECTED_CHECKS = 961
 
 
 # An exception on a helper thread only prints a traceback by default - the

@@ -6,7 +6,7 @@ the wrong lane 39 s before the next dump. This keeps all of it, about 2 KB/s.
 
 The control loop only hands a dict to a queue (add() never blocks and never raises). A daemon thread
 formats, compresses and writes, so a slow or full disk costs log rows, never a tick. Behind by
-queue_size rows, the high-rate rows (tick, amcl, ready) are dropped and counted; the rare ones and
+queue_size rows, the high-rate rows (tick, amcl, ready, power) are dropped and counted; the rare ones and
 the file's open and close always go in. It flushes every FLUSH_S, so a killed node leaves a readable
 file up to that moment.
 
@@ -29,7 +29,8 @@ import time
 from agv_core import fsutil
 
 FLUSH_S = 2.0
-DROPPABLE = ("tick", "amcl", "ready")
+# `power` joined 2026-12-17: with TPDO3 on it changes at 10 Hz (supply-tpdo3-plan.md).
+DROPPABLE = ("tick", "amcl", "ready", "power")
 TICK_S = 0.02                       # a RUNNING tick (50 Hz, every one logged); report() counts on it
 _STOP = object()
 
@@ -234,11 +235,14 @@ def report(rows):
     lines += drives_lines(drives_summary(rows))
     power = power_summary(rows)
     if power:
-        lines += ["", "drive supply (409Bh current, below 0 = into the battery bus; 409Dh energy used):",
-                  f"  {'side':6}{'A min':>8}{'A max':>8}{'rows<0':>8}{'rows':>6}{'Wh':>8}"]
+        lines += ["", "drive supply (409Bh current, below 0 = into the battery bus; 409Dh energy used; "
+                      "40A4h voltage):",
+                  f"  {'side':6}{'A min':>8}{'A max':>8}{'rows<0':>8}{'rows':>6}{'Wh':>8}"
+                  f"{'V min':>8}{'V max':>8}"]
         for side, d in power.items():
             lines.append(f"  {side:6}{_fmt(d['cur_min']):>8}{_fmt(d['cur_max']):>8}{d['regen']:>8}"
-                         f"{d['n']:>6}{_fmt(d['wh'], '.2f'):>8}")
+                         f"{d['n']:>6}{_fmt(d['wh'], '.2f'):>8}{_fmt(d.get('v_min'), '.1f'):>8}"
+                         f"{_fmt(d.get('v_max'), '.1f'):>8}")
     bad = [r for r in events if r.get("level") in ("warn", "error")]
     lines += ["", f"warnings and faults ({len(bad)}):"]
     lines += [f"  {r.get('text', '')[:150]}" for r in bad[:40]]
@@ -314,19 +318,23 @@ DRIVES_FIELDS = ("t", "job", "S", "left_set", "right_set", "left_rpm", "right_rp
 
 def power_summary(rows):
     """Per side over the `power` rows (2026-12-10): {"left"|"right": {"n", "cur_min", "cur_max", "regen",
-    "wh"}} or {} when the log predates them. regen = rows whose supply current is below zero;
-    wh = the energy counter's rise over the run, None with fewer than two readings or a drive restart.
-    Readings are a few seconds apart, so the peaks are sampled and wh can miss the last seconds."""
+    "wh", "v_min", "v_max"}} or {} when the log predates them. regen = rows whose supply current is
+    below zero; wh = the energy counter's rise over the run, None with fewer than two readings or a
+    drive restart; v_min/v_max = the supply voltage's range (sag), None in logs before 2026-12-17.
+    Over SDO the readings are seconds apart; with TPDO3 (supply-tpdo3-plan.md) about 100 ms. Either
+    way the peaks are sampled and wh can miss the last seconds."""
     out = {}
     power = [r for r in rows if r.get("k") == "power"]
-    for side, c, w in (("left", "cur_l", "wh_l"), ("right", "cur_r", "wh_r")):
+    for side, c, w, v in (("left", "cur_l", "wh_l", "v_l"), ("right", "cur_r", "wh_r", "v_r")):
         cur = [r[c] for r in power if r.get(c) is not None]
         wh = [r[w] for r in power if r.get(w) is not None]
-        if not cur and not wh:
+        volts = [r[v] for r in power if r.get(v) is not None]
+        if not cur and not wh and not volts:
             continue
         rising = len(wh) > 1 and all(b >= a for a, b in zip(wh, wh[1:], strict=False))
         out[side] = {"n": len(cur), "cur_min": min(cur, default=None), "cur_max": max(cur, default=None),
-                     "regen": sum(v < 0 for v in cur), "wh": wh[-1] - wh[0] if rising else None}
+                     "regen": sum(x < 0 for x in cur), "wh": wh[-1] - wh[0] if rising else None,
+                     "v_min": min(volts, default=None), "v_max": max(volts, default=None)}
     return out
 
 

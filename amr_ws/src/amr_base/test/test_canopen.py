@@ -687,3 +687,79 @@ def test_a_failed_power_off_takes_fault_semantics_not_just_the_state():
     bus.dead2 = True
     assert link.release() is False
     assert link.state == FAULT and link.t_fault is not None and "power-off incomplete" in link.fault_reason
+
+
+# ---------------------------------------------------------------- TPDO3 supply V/A (2026-12-17)
+
+
+class _Refuses1A02(FakeBus):
+    """Node 1 refuses every write to the TPDO3 mapping (1A02h), like a drive that cannot map it."""
+
+    def send(self, m):
+        sdo_download = 0x601 <= m.arbitration_id <= 0x67F and m.data[0] != 0x40
+        if sdo_download and m.arbitration_id == 0x601 and (m.data[1] | m.data[2] << 8) == 0x1A02:
+            self.sent.append(m)
+            self._reply(1, bytes([0x80, 0x02, 0x1A, m.data[3], 0x41, 0x00, 0x04, 0x06]))  # 0604 0041
+            return
+        super().send(m)
+
+
+def _tpdo3_writes(bus, node):
+    return [(i, s, v) for n, i, s, v in bus.writes if n == node and i in (0x1802, 0x1A02)]
+
+
+def test_supply_pdo_on_maps_tpdo3_inside_prepare_on_both_drives():
+    bus = FakeBus()
+    link = _link(bus)
+    link.supply_pdo_ms = 100
+    link.prepare(20, None, 0, 30.0, False, False)
+    assert link.state == STANDBY and link.supply_pdo_nodes == {1, 2}
+    for n in (1, 2):
+        w = _tpdo3_writes(bus, n)
+        assert w[0] == (0x1802, 1, 0x80000380 + n) and w[-1] == (0x1802, 1, 0x380 + n), "disable first, enable last"
+        assert (0x1A02, 1, 0x40A40010) in w and (0x1A02, 2, 0x409B0020) in w
+        assert (0x1802, 3, 1000) in w and (0x1802, 5, 100) in w, "inhibit = event timer = 100 ms"
+    # Mapped while pre-operational: after the NMT pre-op and before the NMT start of the drives.
+    nmt = [i for i, m in enumerate(bus.sent) if m.arbitration_id == 0]
+    first_1a02 = next(i for i, m in enumerate(bus.sent) if m.arbitration_id in (0x601, 0x602)
+                      and (m.data[1] | m.data[2] << 8) == 0x1A02)
+    starts = [i for i in nmt if bus.sent[i].data[0] == 0x01]
+    assert min(nmt) < first_1a02 < min(starts)
+
+
+def test_supply_pdo_off_disables_tpdo3_at_every_prepare():
+    bus = FakeBus()
+    link = _link(bus)
+    link.prepare(20, None, 0, 30.0, False, False)
+    for n in (1, 2):
+        assert _tpdo3_writes(bus, n) == [(0x1802, 1, 0x80000380 + n)], "only the disable, no mapping"
+    assert link.supply_pdo_nodes == set()
+
+
+def test_a_refused_tpdo3_mapping_still_arms_and_that_drive_stays_on_the_sdo_monitor():
+    bus = _Refuses1A02()
+    logs = []
+    link = DriveLink(Router(bus), {1: "left", 2: "right"}, {"accel": 2400, "decel": 3200}, log=logs.append)
+    link.supply_pdo_ms = 100
+    link.prepare(20, None, 0, 30.0, False, False)
+    assert link.state == STANDBY, "a diagnostic never fails the arm"
+    assert link.supply_pdo_nodes == {2}
+    assert _tpdo3_writes(bus, 1)[-1] == (0x1802, 1, 0x80000381), "the refused drive is left disabled"
+    assert any("node 1: TPDO3 supply setup refused" in s for s in logs)
+
+
+def test_tpdo3_frames_decode_through_the_router_and_go_nan_when_stale():
+    bus = FakeBus()
+    link = _link(bus)
+    link.supply_pdo_ms = 100
+    bus.rx.append(can.Message(arbitration_id=0x381, data=struct.pack("<hi", 513, -7250), is_extended_id=False))
+    bus.rx.append(can.Message(arbitration_id=0x382, data=b"\x01\x02", is_extended_id=False))  # short
+    link.router.pump(0.01)
+    t1, t2 = link.telemetry[1], link.telemetry[2]
+    assert (t1.supply_v, t1.supply_a, t1.supply_frames) == (51.3, -7.25, 1)
+    assert t2.supply_v is None and t2.supply_rejected == 1
+    assert link.supply(1, t1.t_supply + 0.39) == (51.3, -7.25), "fresh within four periods"
+    assert all(math.isnan(x) for x in link.supply(1, t1.t_supply + 0.41)), "stale: never held"
+    assert all(math.isnan(x) for x in link.supply(2, t1.t_supply)), "never received"
+    link.supply_pdo_ms = 0
+    assert all(math.isnan(x) for x in link.supply(1, t1.t_supply)), "off: a stray frame is not used"

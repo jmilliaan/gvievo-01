@@ -146,6 +146,13 @@ can.heartbeat_ms
     a dead driver; _validate() enforces that. 0 leaves the drive's own setting
     alone.
 
+can.supply_pdo_ms
+    TPDO3 period (2026-12-17, supply-tpdo3-plan.md): each drive pushes its main supply
+    voltage (40A4h) and current (409Bh) every this many ms, for the trip log. 0 = off: TPDO3
+    is disabled at every arm and both values come from the slow SDO monitor. Otherwise
+    20..60000; 100 costs about 1.6 % of the 125 kbit/s bus (agv_core.drivers.canbus.canload).
+    Diagnostics only: a drive that refuses the mapping still arms.
+
 freshness.*  (unified plan WP-A10, 2026-10-28; values unchanged from the ROS defaults)
     How old an input may be before it counts as absent. The GATE limits are the mux's
     (cmd_s, lease_s, permit_s, panel_s, drives_s) plus the protective field's (field_s):
@@ -597,6 +604,7 @@ _SCHEMA = {
         "channel":        ("CAN_CHANNEL", str),
         "adapter_serial": ("CAN_ADAPTER_SERIAL", str),
         "heartbeat_ms":   ("CAN_HEARTBEAT_MS", int),
+        "supply_pdo_ms":  ("CAN_SUPPLY_PDO_MS", int),
         "left_node":      ("LEFT", int),
         "right_node":     ("RIGHT", int),
         "sensor_node":    ("SENSOR_NODE", int),
@@ -1165,6 +1173,9 @@ def _validate(ns):
           f"can.heartbeat_ms ({g('CAN_HEARTBEAT_MS')}) must be under half "
           f"timing.driver_timeout_s ({g('DRIVER_TIMEOUT_S')} s), or a single "
           f"missed heartbeat reads as a dead driver")
+    # TPDO3 (supply V/A): never faster than the 20 ms feedback frames it would outrank the SDOs with.
+    check(g("CAN_SUPPLY_PDO_MS") == 0 or 20 <= g("CAN_SUPPLY_PDO_MS") <= 60000,
+          f"can.supply_pdo_ms ({g('CAN_SUPPLY_PDO_MS')}) must be 0 (off) or 20..60000")
     check(g("MON_DRV_WARN_C") < g("MON_DRV_TRIP_C"),
           "monitor.driver_temp_warn_c must be below driver_temp_trip_c")
     check(g("MON_MTR_WARN_C") < g("MON_MTR_TRIP_C"),

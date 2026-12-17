@@ -862,8 +862,10 @@ class LineFollowNode(LeanNode):
         self._power = {k: self._reading(m, f) for k, f in self._POWER_FIELDS}
         self._drives_t = time.monotonic()
 
-    # The trip log's `power` rows (2026-12-10): A and Wh per drive off /drives/status.
+    # The trip log's `power` rows (2026-12-10): A and Wh per drive off /drives/status; V since
+    # 2026-12-17 (supply-tpdo3-plan.md). With TPDO3 on, A and V change at 10 Hz and so do the rows.
     _POWER_FIELDS = (("cur_l", "left_cur_a"), ("cur_r", "right_cur_a"),
+                     ("v_l", "left_bus_v"), ("v_r", "right_bus_v"),
                      ("wh_l", "left_energy_wh"), ("wh_r", "right_energy_wh"))
 
     @staticmethod

@@ -168,7 +168,8 @@
     "left_node": 1,
     "right_node": 2,
     "sensor_node": 10,
-    "heartbeat_ms": 200
+    "heartbeat_ms": 200,
+    "supply_pdo_ms": 100
   },
   "monitor": {
     "enabled": true,

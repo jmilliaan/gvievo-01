@@ -124,9 +124,8 @@ def node_over(world, log):
                                       right_motor_rpm=-1500.4, left_torque_pct=float("nan"),
                                       right_torque_pct=-42.37),
         _wheels_t=0.0, wheels_fresh=float("inf"), _tl_route=None,
-        _tl_forks=tl.ForkCursor(),
-        _drives_fresh=lambda now: True, _tl_power=None,
-        _power={"cur_l": 1.25, "cur_r": -0.5, "wh_l": 3.0, "wh_r": None},
+        _tl_forks=tl.ForkCursor(), _drives_fresh=lambda now: True, _tl_power=None,
+        _power={"cur_l": 1.25, "cur_r": -0.5, "v_l": 51.3, "v_r": None, "wh_l": 3.0, "wh_r": None},
         _tl_tick=0, _tl_ready=None, _tl_failed=False, get_logger=lambda: types.SimpleNamespace(
             error=lambda m: pytest.fail(m), warn=lambda m: pytest.fail(m)))
     n.running = 0
@@ -183,15 +182,20 @@ def test_the_node_logs_a_whole_trip_every_fork_and_the_end(tmp_path):
     power = [r for r in rows if r["k"] == "power"]
     assert len(power) == 1, "one row until a reading changes"
     assert (power[0]["cur_l"], power[0]["cur_r"], power[0]["wh_l"], power[0]["wh_r"]) == (1.25, -0.5, 3.0, None)
+    assert (power[0]["v_l"], power[0]["v_r"]) == (51.3, None), "the TPDO3 supply voltage (2026-12-17)"
 
 
 def test_power_summary_takes_energy_as_a_rise_and_counts_reversed_current():
     def row(**k):
         return dict({"k": "power", "cur_l": None, "cur_r": None, "wh_l": None, "wh_r": None}, **k)
     s = tl.power_summary([row(cur_l=2.0, wh_l=10.0, wh_r=5.0), row(cur_l=-0.4, wh_l=10.5, wh_r=0.1)])
-    assert s["left"] == {"n": 2, "cur_min": -0.4, "cur_max": 2.0, "regen": 1, "wh": 0.5}
+    assert s["left"] == {"n": 2, "cur_min": -0.4, "cur_max": 2.0, "regen": 1, "wh": 0.5,
+                         "v_min": None, "v_max": None}, "a log from before 2026-12-17: no voltage"
     assert s["right"]["wh"] is None, "the counter went back: the drive restarted"
     assert tl.power_summary([{"k": "tick"}]) == {}
+    v = tl.power_summary([row(v_l=51.2), row(v_l=49.8, cur_l=1.0), row(v_l=52.4)])
+    assert (v["left"]["v_min"], v["left"]["v_max"]) == (49.8, 52.4) and "right" not in v
+    assert "49.8" in tl.report([row(v_l=51.2), row(v_l=49.8)]), "the sag is in the report"
 
 
 def test_a_drive_reading_is_none_when_unread_or_not_in_the_message():

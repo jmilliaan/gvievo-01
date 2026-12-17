@@ -536,6 +536,16 @@ def test_config_profile():
     refuses("a driver timeout under three TPDO periods is refused", fr(feedback_hz=4.0), "three TPDO")
     refuses("a missing freshness key is refused", lambda d: d["freshness"].pop("field_s"), "missing key")
 
+    # can.supply_pdo_ms (2026-12-17, supply-tpdo3-plan.md): 0 = off, else 20..60000 ms.
+    refuses("a TPDO3 period under 20 ms is refused",
+            lambda d: d["can"].update(supply_pdo_ms=10), "can.supply_pdo_ms")
+    refuses("a negative TPDO3 period is refused",
+            lambda d: d["can"].update(supply_pdo_ms=-1), "can.supply_pdo_ms")
+    refuses("a TPDO3 period past the 16-bit event timer is refused",
+            lambda d: d["can"].update(supply_pdo_ms=70000), "can.supply_pdo_ms")
+    refuses("a missing can.supply_pdo_ms is refused", lambda d: d["can"].pop("supply_pdo_ms"), "missing key")
+    check("can.supply_pdo_ms 100 loads", load_with(lambda d: d["can"].update(supply_pdo_ms=100)) is None)
+
     # A rejected profile must leave the live one untouched - this is what makes
     # load() safe to call again later from a reload endpoint.
     load_with(lambda d: d["blind_run"].update(max_rpm=9000))
