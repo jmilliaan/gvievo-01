@@ -1,0 +1,64 @@
+connected via socketcan:can0
+
+[1] identity (node 10)
+    order number   1104468
+    vendor ID      0x01000056
+    product code   0x00001100
+    revision       0x00000007
+    serial number  0x01910081
+
+[2] configuration
+    2006h:01 variant TPDO1   4 (Standard enhanced compensated) -> track data Standard (INT16)
+    2025h min. level         300 digits
+    2026h zero offset        0 mm
+    2027h sensor flipped     0
+    2028h:01 use markers     0
+    2028h:02 marker style    0
+    2028h:03 marker FailSafe 0
+    2029h lock teach key     0
+    202Dh:01 first level     30 % of main peak
+    202Dh:02 last level      30 % of main peak
+    202Dh:05 tape polarity   1 (0 both, 1 north, 2 south)
+    1800h TPDO1              COB-ID 0x18A OK enabled, type 0xFF, event timer 10 ms
+
+[3] live measurement
+    2024h field level        2077 (1.58 mT)
+    2021h:0B line level 1       +0 (+0.00 mT)
+    2021h:0C line level 2      -34 (-1.67 mT)
+    2021h:0D line level 3       +0 (+0.00 mT)
+
+    #LCP 2 - one track
+    LCP2   -17 mm                                OK lvl 7 north
+
+[4] events and temperature (firmware V5, manual 8.7-8.8)
+    2080h:02 event source    0 (none)
+    2080h:04 field code      0 (no event)
+    2080h:05 temp code       0 (no event)
+    2070h:01 temperature     38 degC   thresholds -40 .. 80 degC (2070h:07 .. :06)
+
+[extra] for SICK support
+    1008h:00 device name              32  (raw 20000000)
+    1009h:00 hardware version         timeout timeout (1 reply(s) for another object)
+    100Ah:00 software version         21  (raw 15000000)
+    1010h:01 store param behaviour    timeout timeout (1 reply(s) for another object)
+    1017h:00 heartbeat ms             0  (raw 0000)
+    1F80h:00 NMT startup              8  (raw 08000000)
+    2006h:01 variant TPDO1            4  (raw 04)
+    2006h:02 variant MEMS (IMU)       1  (raw 01)
+    2022h:00 status byte              15  (raw 0f)
+    2023h:00 track level              7  (raw 0700)
+    2024h:00 field level              2103  (raw 3708)
+    202Dh:01 first level %            30  (raw 1e)
+    202Dh:02 last level %             30  (raw 1e)
+    202Dh:03 averaging magnetic       1  (raw 01)
+    202Dh:04 averaging inertial       0  (raw 00)
+    202Dh:05 tape polarity            1  (raw 01)
+    202Dh:06 diverter filter          abort ok
+    202Fh:01 bitmap threshold         500  (raw f401)
+    202Fh:02 bitmap mode              0  (raw 00)
+    2070h:01 temp now C               38  (raw 26)
+    2070h:02 temp max all-time        40  (raw 28)
+    2070h:03 temp min all-time        25  (raw 19)
+    2080h:02 event source             0  (raw 00)
+    2080h:04 magnetic field event     0  (raw 00)
+    2080h:05 temperature event        0  (raw 00)
