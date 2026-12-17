@@ -1307,6 +1307,9 @@ class FollowJob:
         self.step_m = self._wheel_travel(i)
         if self._manual is not None:
             self._manual_track(i)
+        if hasattr(self.tape, "position_needed"):
+            # The trip engine lets no RELEASE zone go on a position the job doubts (2026-12-17, AGV-1).
+            self.tape.position_needed = self._need_pos or self._manual_why()
         if self.state in (RUNNING, HOLD) and self._blind(i):
             self.blind_m += abs(self.step_m or 0.0)
         req = self._order_take()

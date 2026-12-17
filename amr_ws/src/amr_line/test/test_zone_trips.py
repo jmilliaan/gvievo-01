@@ -213,3 +213,66 @@ def test_local_trips_never_ask(tmp_path):
     w = world(tmp_path)
     t = w.job._new_tape()
     assert getattr(t, "zc", None) is None or not t.rz       # no order: no zone client in the run
+
+
+# ---- no release on a doubted position (2026-12-17, AGV-1 BTU17: CLUSTER released while still inside) ----
+def _jog(w, metres):
+    """A MANUAL jog: wheel travel the job did not command, and the locator's S carried on by odometry, as on
+    AGV-1 (the world's S follows only commanded travel)."""
+    w.move(metres)
+    w.S += metres
+
+
+def _inside_out(tmp_path):
+    w = world(tmp_path)
+    w.auto = {"OUT"}
+    w.order(machine="M1")
+    assert w.until(lambda: w.job.state == lj.RUNNING, 3.0)
+    parked_at(w, "ATT")
+    go_on(w)
+    z = next(z for z in w.job.trip_route.release_zones if z["zone"] == "OUT")
+    assert w.until(lambda: w.S > z["S_in"] + 0.5, 30.0)
+    rid, st = w.zone("OUT")
+    assert st == zmod.GRANTED and w.S < z["S_out"]
+    return w, z, rid
+
+
+def test_a_manual_jog_past_the_zone_end_with_the_locator_lost_keeps_the_grant(tmp_path):
+    w, z, rid = _inside_out(tmp_path)
+    w.still = True
+    w.tick(panel_auto=False)                        # MANUAL: held
+    w.lost = "wrong branch at J-B"
+    _jog(w, z["S_out"] - w.S + 1.0)                 # the jog pushes S past S_out on wheel travel
+    w.drive(1.0, panel_auto=False)
+    assert w.S > z["S_out"] and w.zone("OUT") == (rid, zmod.GRANTED)
+    assert any("not trusted" in d[2] for d in w.job.tape.decisions)
+
+
+def test_a_long_jog_alone_is_doubt_enough(tmp_path):
+    w, z, rid = _inside_out(tmp_path)
+    w.still = True
+    w.tick(panel_auto=False)
+    _jog(w, z["S_out"] - w.S + 1.0)                 # far over MANUAL_TRUST_M, the locator still healthy
+    w.drive(1.0, panel_auto=False)
+    assert w.S > z["S_out"] and w.zone("OUT") == (rid, zmod.GRANTED)
+    assert "by hand" in w.job.tape.position_needed
+
+
+def test_the_kept_grant_goes_by_itself_once_the_position_is_trusted_again(tmp_path):
+    w, z, rid = _inside_out(tmp_path)
+    w.still = True
+    w.tick(panel_auto=False)
+    w.lost = "wrong branch at J-B"
+    w.S = z["S_out"] + 1.0                          # the locator's S past the end, no hand travel
+    w.drive(0.5, panel_auto=False)
+    assert w.zone("OUT") == (rid, zmod.GRANTED)
+    w.lost = ""                                     # the locator re-acquired
+    w.drive(0.5, panel_auto=False)
+    assert w.zone("OUT") == (None, ""), "released with no operator step"
+    assert any("the last trolley is clear" in d[2] for d in w.job.tape.decisions)
+
+
+def test_a_trusted_run_still_releases_at_the_zone_end(tmp_path):
+    w, z, _rid = _inside_out(tmp_path)
+    assert w.until(lambda: w.zone("OUT")[1] == "", 60.0), (w.S, w.job.reason)
+    assert w.S >= z["S_out"] - 0.05

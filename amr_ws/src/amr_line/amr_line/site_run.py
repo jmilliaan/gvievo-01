@@ -201,6 +201,9 @@ class SiteRun(TapeRun):
         self._dbl_clean_m = 0.0                     # one-track travel since the last multi-track reading
         self._dbl_seen = False                      # a doubled tape held this trip, not yet cleared
         self._dbl_odo = None                        # _odo_m at the last steer, for the per-tick travel
+        # The job's doubt about the position (a MANUAL spell past its trust, a relocate hold), set every
+        # tick: no RELEASE zone is let go on a position it doubts (2026-12-17, AGV-1 BTU17).
+        self.position_needed = ""
         self.decisions = []                         # (S, sigma, text): the trip's log
         # (S, r/min): where the envelope must be down to what speed. A zone's end is a point only
         # down to the zone that starts there, if any (HIGH -> NORMAL+ on one straight). A junction
@@ -737,6 +740,16 @@ class SiteRun(TapeRun):
             if z["rid"] is None and z["ask_at"] is None and S >= z["S_ask"]:
                 self._zone_ask(z)
             if z["rid"] and not z["home"] and S >= z["S_out"] and self.zc.granted(z["rid"]):
+                # 2026-12-17, AGV-1 BTU17: with the locator LOST, a MANUAL jog moved S on wheel travel past
+                # S_out and CLUSTER was released with the AGV still inside. S says "clear" only when it is
+                # trusted; a held release goes the moment it is again (I am at, the locator back).
+                doubt = self.position_needed or self._loc_why(self.p.sigma_junction_m)
+                if doubt:
+                    if z.get("kept") != doubt:
+                        z["kept"] = doubt
+                        self._decide(f"zone {z['zone']}: past its end by S {S:.2f} m, but the position is "
+                                     f"not trusted ({doubt}): kept until it is ({z['rid']})", WARN)
+                    continue
                 self.zc.release(z["rid"], "tail_clear")
                 z["done"] = True
                 self._decide(f"left zone {z['zone']}: the last trolley is clear, released ({z['rid']})")
