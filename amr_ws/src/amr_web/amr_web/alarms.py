@@ -234,6 +234,17 @@ def standing(state: dict[str, Any]) -> list[dict]:
                                             scan_fresh=fresh, overview=state.get("scanner_overview")):
         add(code, detail)
 
+    # The rear software field (rear.field_reaction warn). It never holds the vehicle.
+    if state.get("rear_field_on") and (state.get("up_s") or 0.0) > SCAN_GRACE_S:
+        rear = state.get("rear_field")
+        if rear is None or (rear.get("age_s") or 0.0) > SCAN_STALE_S:
+            add("REAR_SCANNER_SILENT", "the rear field monitor is not reporting")
+        elif not rear.get("data_ok") and not rear_on:  # else trolley_node's health row says it
+            add("REAR_SCANNER_SILENT", rear.get("detail", ""))
+        elif rear.get("warning"):
+            near = f", {rear['nearest_m']} m" if rear.get("nearest_m") is not None else ""
+            add("REAR_FIELD_OCCUPIED", f"{rear.get('case')} field{near}")
+
     # Device health (WP-H1): one row per lost or degraded link, a shared cable as one row
     # (agv_core.health.standing). None: nothing publishes DeviceHealth (not rebuilt, a sim).
     for f in device_findings(state.get("device_health")):

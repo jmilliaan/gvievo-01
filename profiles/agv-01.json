@@ -229,9 +229,9 @@
     "order_torque_wait_s": 4.0
   },
   "rear": {
-    "source": "none",
-    "sensor_ip": "192.168.3.11",
-    "host_ip": "192.168.3.2",
+    "source": "monitor",
+    "sensor_ip": "192.168.1.11",
+    "host_ip": "192.168.1.10",
     "port": 6061,
     "field_output_index": 0,
     "no_trolley_case": -1,
@@ -245,9 +245,17 @@
     "absent_s": 1.0,
     "stale_s": 0.3,
     "max_invalid_ratio": 0.5,
-    "laser_x_m": -0.4,
+    "field_reaction": "warn",
+    "field_straight": "straight_trimmed",
+    "field_leave_deg": 4.0,
+    "field_min_beams": 5,
+    "field_on_scans": 2,
+    "field_off_s": 0.5,
+    "field_stale_s": 0.15,
+    "hitch_reset_stop_s": 5.0,
+    "laser_x_m": -0.3229,
     "laser_y_m": 0.0,
-    "laser_z_m": 0.02,
+    "laser_z_m": 0.019,
     "laser_yaw_rad": 3.14159
   },
   "imu": {

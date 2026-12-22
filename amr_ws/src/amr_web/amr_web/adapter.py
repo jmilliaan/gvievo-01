@@ -306,6 +306,17 @@ class RosAdapter(LeanNode):
 
             self.create_subscription(TrolleyState, "/amr/rear/trolley", self._on_trolley, LATCHED,
                                      callback_group=g)
+        # The rear software field (rear.field_reaction), display only.
+        self._rear_field_on = self._rear_source != "none" and _cfg("REAR_FIELD_REACTION", "none") != "none"
+        self._rear_field, self._rear_field_t = None, 0.0
+        if self._rear_field_on:
+            try:
+                from amr_interfaces.msg import RearFieldState  # noqa: PLC0415
+
+                self.create_subscription(RearFieldState, "/amr/rear/field", self._on_rear_field, RELIABLE_1,
+                                         callback_group=g)
+            except ImportError:
+                self.get_logger().warn("no RearFieldState (amr_interfaces not rebuilt): no rear field row")
         # The front scanner's status_overview (WP-E4): config_state / error_info_code, read when its
         # State appears and on each level change. Guarded: the service type or the driver may be absent.
         self._overview: dict = {}
@@ -781,6 +792,14 @@ class RosAdapter(LeanNode):
             self._trolley = {"state_name": wire.TROLLEY_NAMES.get(m.state, "UNKNOWN"), "detail": m.detail}
             self._trolley_t = self._now()
 
+    def _on_rear_field(self, m) -> None:
+        with self._lock:
+            self._rear_field = {"warning": bool(m.warning), "occupied": bool(m.occupied),
+                                "data_ok": bool(m.data_ok), "detail": m.detail,
+                                "case": {1: "turning", 2: "straight"}.get(m.field_case, "?"),
+                                "nearest_m": round(m.nearest_m, 2) if m.nearest_m == m.nearest_m else None}
+            self._rear_field_t = self._now()
+
     def _ask_overview(self, now: float) -> None:
         """status_overview, asynchronously on the calls node: never waits on this thread."""
         cli = self._overview_cli
@@ -927,6 +946,9 @@ class RosAdapter(LeanNode):
                 "rear_source": self._rear_source,
                 "trolley": (dict(self._trolley, age_s=now - self._trolley_t)
                             if self._trolley and now - self._trolley_t <= 2.0 else None),
+                "rear_field_on": self._rear_field_on,
+                "rear_field": (dict(self._rear_field, age_s=now - self._rear_field_t)
+                               if self._rear_field else None),
                 # only the statuses standing() reads (scanner drivers, event recorder), not all
                 # of /diagnostics
                 "diagnostics": health_view.statuses(

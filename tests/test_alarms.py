@@ -59,7 +59,7 @@ def test_station_codes_have_rows():
     for code in ("TROLLEY_AT_PIVOT", "START_REFUSED_NO_TROLLEY", "START_REFUSED_TROLLEY_ON",
                  "TROLLEY_UNKNOWN",
                  "ORDER_DEPARTING", "ORDER_REFUSED", "DEPARTURE_CANCELLED", "ORDER_ABORTED",
-                 "STATION_LINK_DOWN", "REAR_SCANNER_SILENT"):
+                 "STATION_LINK_DOWN", "REAR_SCANNER_SILENT", "REAR_FIELD_OCCUPIED"):
         assert code in alarms.CATALOGUE, code
 
 

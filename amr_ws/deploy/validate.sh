@@ -155,7 +155,7 @@ fi
 
 # Scanner links (unified plan WP-P10): the driver binds the profile's host_ip, so the port the
 # scanner is cabled to must carry it. Front: enp3s0 (alpha-setup.md 2.2). Rear: once fitted
-# (rear.source scanner), on whichever port the owner gives it. Warnings: a bench PC has no scanner.
+# (rear.source monitor or scanner), on whichever port the owner gives it. Warnings: a bench PC has no scanner.
 read -r lidar_host lidar_sensor rear_source rear_host <<<"$(python3 - "$REPO_ROOT" <<'PY'
 import json, os, sys
 name = os.environ.get("AGV_PROFILE") or "agv-01"
@@ -167,7 +167,7 @@ PY
 if command -v ip >/dev/null; then
   ip -4 -o addr show dev enp3s0 2>/dev/null | grep -qF " $lidar_host/" || \
     echo "warning: enp3s0 does not carry lidar.host_ip $lidar_host: the front scanner ($lidar_sensor) sends to it (alpha-setup.md 2.2)" >&2
-  if [[ "$rear_source" == scanner ]]; then
+  if [[ "$rear_source" == monitor || "$rear_source" == scanner ]]; then
     ip -4 -o addr show 2>/dev/null | grep -qF " $rear_host/" || \
       echo "warning: no interface carries rear.host_ip $rear_host: the rear scanner sends to it" >&2
   fi

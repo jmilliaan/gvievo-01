@@ -241,3 +241,29 @@ def test_the_report_zip_has_them(tmp_path, monkeypatch):
     name = reports.build(str(tmp_path), {}, [], {}, [], note="t")
     with zipfile.ZipFile(os.path.join(reports._dir(str(tmp_path)), name)) as z:
         assert "logs/recorded_events.jsonl" in z.namelist()
+
+
+# ---- the rear software field (rear-lidar-brief) ----------------------------------------------------
+
+
+def _rear(**kw):
+    f = {"warning": False, "occupied": False, "data_ok": True, "detail": "", "case": "straight",
+         "nearest_m": None, "age_s": 0.1, **kw}
+    return {"rear_field_on": True, "rear_source": "monitor", "up_s": 100.0, "scan_age_s": 0.1,
+            "rear_field": f}
+
+
+def test_the_rear_field_warns_without_reading_as_a_stop():
+    assert codes(st(**_rear())) == []
+    assert codes(st(**_rear(occupied=True))) == []  # MANUAL or standing: nothing to tell
+    s = _line("RUNNING", **{})
+    s.update(_rear(occupied=True, warning=True, nearest_m=1.2))
+    rows = view.standing(s)
+    assert [r["code"] for r in rows] == ["REAR_FIELD_OCCUPIED"] and "1.2 m" in rows[0]["detail"]
+    assert view.headline(s, rows)["state"] == view.RUNNING
+
+
+def test_a_silent_rear_field_is_said():
+    assert codes(st(**_rear(data_ok=False, detail="no scan yet"))) == ["REAR_SCANNER_SILENT"]
+    assert codes(st(**{**_rear(), "rear_field": None})) == ["REAR_SCANNER_SILENT"]
+    assert codes(st(**{**_rear(), "rear_field": None, "rear_field_on": False})) == []

@@ -385,6 +385,8 @@ def test_config_profile():
             lambda d: d["station"].update(order_torque_wait_s=d["timing"]["auto_start_delay_s"]),
             "station.order_torque_wait_s")
     # The rear lidar (station call plan P4): values are placeholders until calibration at P8.
+    check("agv-01 reads its rear scanner without acting on it (rear.source monitor)",
+          config.REAR_SOURCE == "monitor")
     refuses("an unknown rear source is refused",
             lambda d: d["rear"].update(source="lidar"), "rear.source")
     refuses("a no-trolley case of 0, the driver's value for no case data, is refused",
@@ -399,6 +401,21 @@ def test_config_profile():
             lambda d: d["rear"].update(field_output_index=8), "rear.field_output_index")
     refuses("a rear stale time above the field freshness is refused",
             lambda d: d["rear"].update(stale_s=d["freshness"]["field_s"] + 0.1), "rear.stale_s")
+    # The rear software field (rear-lidar-brief, 2026-12-22): warn only.
+    check("agv-01 reports its rear field and does not act on it", config.REAR_FIELD_REACTION == "warn")
+    for what, key, value in (
+            ("a rear field reaction that would act on motion (not built)", "field_reaction", "stop"),
+            ("an unknown straight field", "field_straight", "wide"),
+            ("a leave angle past the study's hard limit", "field_leave_deg", 5.5),
+            ("a leave angle not above the enter angle", "field_leave_deg", 3.0),
+            ("more neighbouring beams than a leg at 3 m has", "field_min_beams", 9),
+            ("no scans to confirm", "field_on_scans", 0),
+            ("a clear time of zero", "field_off_s", 0.0),
+            ("a rear field stale time above rear.stale_s", "field_stale_s", 0.4),
+            ("a hitch reset time of zero", "hitch_reset_stop_s", 0.0)):
+        refuses(f"{what} is refused", lambda d, k=key, v=value: d["rear"].update({k: v}), f"rear.{key}")
+    refuses("a rear field reaction without the rear scanner is refused",
+            lambda d: d["rear"].update(source="none"), "rear.field_reaction")
     # The rear driver's addresses (unified plan WP-P10, 2026-11-16): placeholders, still checked.
     refuses("a rear host UDP port equal to the front's lidar.port is refused",
             lambda d: d["rear"].update(port=d["lidar"]["port"]), "rear.port")

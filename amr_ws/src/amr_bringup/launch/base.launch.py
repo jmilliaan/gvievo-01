@@ -58,9 +58,10 @@ def _compose(context):
     supervised = cfg("supervised").perform(context).lower() == "true"
     gate = {"require_supervisor": supervised}
 
-    rear_scanner = real and config.REAR_SOURCE == "scanner"
+    rear_driver = real and config.REAR_SOURCE in ("monitor", "scanner")
+    rear_trolley = real and config.REAR_SOURCE == "scanner"
     description = {}
-    if rear_scanner:
+    if rear_driver:
         description = {"rear_lidar": "true", "rear_laser_x": str(config.REAR_LASER_X_M),
                        "rear_laser_y": str(config.REAR_LASER_Y_M), "rear_laser_z": str(config.REAR_LASER_Z_M),
                        "rear_laser_yaw": str(config.REAR_LASER_YAW_RAD)}
@@ -124,10 +125,24 @@ def _compose(context):
         )
         if cfg("lidar").perform(context).lower() == "true":
             actions.append(include("amr_bringup", "scanner.launch.py"))
-        if rear_scanner:
-            # The rear lidar (station plan P4): set at P8, not by the switch. Only trolley_node reads
-            # it: no costmap, AMCL or mux. Optional and respawning.
+        if rear_driver:
+            # The rear lidar (station plan P4), by rear.source and not by the switch: no costmap, AMCL
+            # or mux reads it. "monitor" is the driver alone. Optional and respawning.
             actions.append(include("amr_bringup", "rear_scanner.launch.py"))
+        if rear_driver and config.REAR_FIELD_REACTION != "none":
+            # The software monitoring field (rear-lidar-brief): reports only, nothing that moves reads it.
+            actions.append(
+                Node(
+                    package="amr_base",
+                    executable="rear_field_node",
+                    name="rear_field_node",
+                    output="screen",
+                    **quiet_logs(),
+                    respawn=True,
+                    respawn_delay=5.0,
+                )
+            )
+        if rear_trolley:
             actions.append(
                 Node(
                     package="amr_base",
