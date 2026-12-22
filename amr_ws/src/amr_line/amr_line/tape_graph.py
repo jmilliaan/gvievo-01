@@ -416,10 +416,18 @@ class ForkDetector:
     it is reported once the single track has held for confirm_m, so a flicker inside a
     diverter is one episode, not two. #LCP 0 (no track) holds whatever state it finds.
     The same detector marks node positions when teaching and resyncs the locator, so
-    both see the junction at the same point."""
+    both see the junction at the same point.
+
+    lead: how far forward the AGV came on an unbroken single track up to the start of the last
+    reported episode. Near 0 when it was put on the tape inside the fork, or backed into it: the
+    start is then not where the fork begins."""
+
+    BACK_M = 0.01            # wheel jitter; more than this backwards starts the lead again
 
     def __init__(self, confirm_m=0.10):
         self.confirm_m = float(confirm_m)
+        self.lead = 0.0
+        self._single = self._far = None      # travel where the single track began, and the farthest since
         self.reset()
 
     def reset(self):
@@ -434,9 +442,16 @@ class ForkDetector:
 
     def update(self, travel, nlcp):
         """One reading. Returns (start, end, crossing) when an episode is confirmed."""
+        single, self._single = self._single, None
+        if nlcp == SINGLE_NLCP:
+            if single is None or travel < self._far - self.BACK_M:
+                single = self._far = travel
+            self._single, self._far = single, max(self._far, travel)
         if nlcp in MULTI_NLCP:
             if self._start is None:
                 self._start, self._cross = travel, False
+                back = single is None or travel < self._far - self.BACK_M
+                self._start_lead = 0.0 if back else travel - single
             self._cross = self._cross or nlcp == CROSSING_NLCP
             self._end = None
             self.multi = True
@@ -448,6 +463,7 @@ class ForkDetector:
             self._end = travel
         if travel - self._end >= self.confirm_m:
             ep = (self._start, self._end, self._cross)
+            self.lead = self._start_lead
             self.reset()
             return ep
         return None

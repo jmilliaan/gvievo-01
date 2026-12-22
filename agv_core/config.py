@@ -647,6 +647,9 @@ _SCHEMA = {
         "sigma_lost_m":       ("TAPE_LOC_SIGMA_LOST_M", float),
         "healthy_window_m":   ("TAPE_LOC_HEALTHY_WINDOW_M", float),
         "lost_fault_s":       ("TAPE_LOC_LOST_FAULT_S", float),
+        # Optional, false when absent: the HOME stop is measured from where the last fork before it
+        # begins (amr_line.tape_locator.home_fork), not from AMCL.
+        "home_fork_anchor":   ("TAPE_LOC_HOME_FORK_ANCHOR", bool),
         "amcl_params":        ("TAPE_LOC_AMCL_PARAMS", str),
         "site_mission":       ("TAPE_LOC_SITE_MISSION", str),
         # Optional, [] when absent (_OPTIONAL_KEYS): the site mission's groups this vehicle runs.
@@ -762,7 +765,7 @@ _SCHEMA = {
 _OPTIONAL_KEYS = {"station": {"no_trolley_run": False, "zone_set_id": "SITE103-TRAFFIC-1",
                              "zone_front_m": 0.6, "zone_tail_m": 4.8, "zone_lead_m": 10.0},
                  "imu": {"max_bias_deg_s": 0.3},
-                 "tape_loc": {"site_groups": []}}
+                 "tape_loc": {"site_groups": [], "home_fork_anchor": False}}
 _TOP_LEVEL_SCALARS = {"profile_name": ("PROFILE_NAME", str), "tracked": ("TRACKED", bool)}
 _NULLABLE_TOP_LEVEL = {"tracked"}
 

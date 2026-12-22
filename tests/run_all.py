@@ -191,7 +191,8 @@ MODULES = [
 # + 10 (2026-12-17): can.supply_pdo_ms refusals (test_config 5); canmon.store_supply and the
 #   energy-only round (test_supply_pdo 5).
 # + 5 (2026-12-17): test_supply_pdo - the TPDO3 free check (factory default 4000 0380h + node is free).
-EXPECTED_CHECKS = 956
+# + 1 (2026-12-22): tape_loc.home_fork_anchor must be a bool (test_config).
+EXPECTED_CHECKS = 957
 
 
 # An exception on a helper thread only prints a traceback by default - the

@@ -33,6 +33,16 @@ from amr_line import trip_route
 HEALTHY, DEGRADED, LOST = "HEALTHY", "DEGRADED", "LOST"
 # With amcl_out, poses count again once two in a row agree this well.
 REACQUIRE_AGREE_M = 0.05
+# The last fork before HOME as the position reference for the HOME stop (Params.home_fork_anchor).
+# 43 AGV-2 arrivals, 15-21 Dec 2026: wheel travel from J-SPLIT's first two-track reading to rest
+# matched where the AGV stood to 1.4 cm (1 sd, worst 2.7); the locator, on AMCL, was up to 22 cm off.
+HOME_FORK_MAX_M = 10.0            # farther from HOME than this, the wheels are no better than AMCL
+HOME_FORK_GATE_M = 0.40           # a fork that began farther from the taught one is not trusted
+HOME_FORK_LEAD_M = 0.5            # single tape driven right before it, else it did not begin there: the
+                                  # AGV was put on the tape inside the fork (arrivals: 3.4 m or more)
+HOME_FORK_SIGMA_M = 0.02
+HOME_FORK_K_ODO = 0.002           # sigma growth per metre from the fork on
+HOME_FORK_PAST_M = 0.5            # this far past HOME, or back before the fork: AMCL counts again
 # The pose handed to AMCL from a tape position (HOME, or the survey start): 5 cm, ~1.7 deg.
 INITIAL_POSE_SIGMA_XY_M = 0.05
 INITIAL_POSE_SIGMA_YAW_RAD = 0.03
@@ -70,6 +80,7 @@ class Params:
     wrong_lane_window_m: float = 12.0 # looked for this far past the fork
     wrong_lane_max_m: float = 8.0     # farther than any tape can be by then: AMCL is just wrong
     wrong_lane_before_m: float = 1.0  # AMCL's lateral over this much before the fork is its baseline
+    home_fork_anchor: bool = False    # set S where the last fork before HOME begins, AMCL silent after it
 
     @classmethod
     def from_profile(cls, v):
@@ -78,7 +89,8 @@ class Params:
                    pose_max_age_s=v.TAPE_LOC_POSE_MAX_AGE_S, sigma_station_m=v.TAPE_LOC_SIGMA_STATION_M,
                    sigma_junction_m=v.TAPE_LOC_SIGMA_JUNCTION_M, junction_lead_m=v.TAPE_LOC_JUNCTION_LEAD_M,
                    lost_rejects=v.TAPE_LOC_LOST_REJECTS, sigma_lost_m=v.TAPE_LOC_SIGMA_LOST_M,
-                   healthy_window_m=v.TAPE_LOC_HEALTHY_WINDOW_M)
+                   healthy_window_m=v.TAPE_LOC_HEALTHY_WINDOW_M,
+                   home_fork_anchor=v.TAPE_LOC_HOME_FORK_ANCHOR)
 
 
 def interp_sorted(series, t):
@@ -158,6 +170,16 @@ class TapeLocator:
         self._wb_run = 0.0
         self._wb_travel = None
         self._ready = False
+        self._home_fork = self._find_home_fork() if self.p.home_fork_anchor else None
+        self.anchored = ""             # the fork S is held on until HOME, "" when AMCL corrects S
+
+    def _find_home_fork(self):
+        """The route's last node, when it is an ordered fork close enough to HOME; else None."""
+        n = self.route.nodes[-1] if self.route.nodes else None
+        if n is None or n["kind"] != "junction" or not n["fork"] or n["order"] not in ("left", "right") \
+                or self.route.S_end - n["S_fork"] > HOME_FORK_MAX_M:
+            return None
+        return n
 
     # -- lifecycle -----------------------------------------------------------------
     def start(self, S, sigma, t, travel):
@@ -168,6 +190,7 @@ class TapeLocator:
         self.odom.add(t, travel)
         self.lost = self.wrong_branch = self.amcl_out = self.wrong_node = ""
         self._confirmed = set()
+        self.anchored = ""
         self.rejects = 0
         self._accept_travel = self.travel
         self._reacq = None
@@ -187,7 +210,11 @@ class TapeLocator:
         if not self.started:
             return
         self.S += d
-        self.sigma += self.p.k_odo * abs(d)
+        if self.anchored and not (self._home_fork["S_fork"] - HOME_FORK_GATE_M <= self.S
+                                  <= self.route.S_end + HOME_FORK_PAST_M):
+            self.anchored = ""
+            self._accept_travel = self.travel
+        self.sigma += (HOME_FORK_K_ODO if self.anchored else self.p.k_odo) * abs(d)
         if self.sigma > self.p.sigma_lost_m and not self.amcl_out:
             self.amcl_out = f"sigma {self.sigma:.2f} m > {self.p.sigma_lost_m:g} m without a correction"
 
@@ -225,6 +252,10 @@ class TapeLocator:
             self._wrong_branch_check(S_p, x, y, abs(hit[1]), tp)
             if self.wrong_branch:
                 return self._reject(self.wrong_branch, count=False)
+        if self.anchored:
+            if hit is not None:
+                self.last_lateral = hit[1]
+            return self._reject(f"on the wheels from {self.anchored} to HOME", count=False)
         if hit is None:
             return self._reject("pose projects off the route window")
         S_m, d = hit
@@ -358,6 +389,28 @@ class TapeLocator:
         self._measure(best["S"] - S_e, best["sigma"])
         return "resync", best
 
+    def home_fork(self, start_travel, end_travel, lead):
+        """The last fork before HOME, taken where it BEGAN: (what, S correction in m). "anchor": S is
+        set from it, and the wheels alone carry it to HOME. "refused": it began too far from the taught
+        fork, or with less than HOME_FORK_LEAD_M of single tape before it (`lead`): S and AMCL go on as
+        before. "": not that fork. Its end is no reference: the pivot onto
+        the bay's tape moves it by up to 0.6 m."""
+        n = self._home_fork
+        if n is None or not self.started or self.lost or self.anchored or end_travel <= start_travel:
+            return "", 0.0
+        off = n["S_fork"] - (self.S - (self.travel - start_travel))
+        if abs(off) > HOME_FORK_GATE_M:
+            # Ending past the taught fork, it still was this one, only seen too early (a ghost track).
+            S_e = self.S - (self.travel - end_travel)
+            return ("refused" if 0.0 <= S_e - n["S_fork"] <= 1.0 else ""), off
+        if lead < HOME_FORK_LEAD_M:
+            return "no lead", off
+        self.S += off
+        self.sigma = HOME_FORK_SIGMA_M
+        self.anchored = n["id"]
+        self._accept_travel = self.travel
+        return "anchor", off
+
     def uturn_done(self, node_id):
         """The pivot ended at a taught tape end: S is that node's S. A mid-line U-turn node
         (amr_line.trip_route, "mirror") is no measurement: the AGV pivots on the floor point it
@@ -386,6 +439,8 @@ class TapeLocator:
             return ""
         if self.lost:
             return LOST
+        if self.anchored and self.sigma <= self.p.sigma_station_m:
+            return HEALTHY
         since = self.travel - self._accept_travel
         if abs(since) <= self.p.healthy_window_m and self.sigma <= self.p.sigma_station_m \
                 and not self.amcl_out:

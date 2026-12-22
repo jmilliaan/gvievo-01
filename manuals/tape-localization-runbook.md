@@ -477,3 +477,19 @@ LINE then runs without AMCL, as before this plan: `line-a`, RFID stops. Taught g
 (`~/amr_maps/<map>/tapegraph/g<N>`), passes (`~/.amr/teach/`) and the active pointer
 (`~/.amr/line_graph.json`) are kept for when it goes back to `true`. In P1 nothing the locator says
 reaches motion, so switching it off changes nothing about how the AGV drives.
+
+### The HOME stop is measured from the last fork (`tape_loc.home_fork_anchor`, 2026-12-22)
+
+- **What it does:** where the last ordered fork before HOME (J-SPLIT) begins, S is set to the taught
+  position of that point. From there to HOME the wheels alone carry S; AMCL corrects it again from the
+  next trip on, or once the AGV is more than 0.5 m past HOME.
+- **Why:** 15-21 Dec 2026, AGV-2 stood up to 20 cm past HOME while the locator said +4 cm. The errors
+  did not grow with laps. Wheel travel from the fork's first reading matched the real stop to 1.4 cm (1 sd).
+- **In the log:** `position set at J-SPLIT: +12 cm`. `the last fork before HOME began ... not used`
+  means the fork began over 0.40 m from the taught point; the stop is then on AMCL, as before.
+  `came onto the last fork before HOME with only ... of single tape` means the same for an AGV put
+  back on the tape inside the fork, or backed into it (under 0.5 m of single tape before the fork).
+- **AGV-1** (on since 2026-12-22): a replay of 50 arrivals, 15-21 Dec, took the fork every time. Expected:
+  about 9 cm past HOME, spread about 2 cm (3 cm from the fork's reference, 6 cm from the braking, which this
+  does not change); before, 5 cm past with a spread of 6 cm. Not seen on the floor yet.
+- **Off:** set it false in the profile, or remove it (off when absent), and restart the service.
