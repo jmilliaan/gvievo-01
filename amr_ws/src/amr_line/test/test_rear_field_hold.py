@@ -171,3 +171,21 @@ def test_a_rear_row_reaches_the_trip_log_and_the_report():
     ticks = [{"k": "tick", "job": "RUNNING", "t": 10.0 + 0.02 * i} for i in range(150)]
     text = "\n".join(trip_log.rear_lines(rows + ticks))
     assert "2 times" in text and "0.50 m, left" in text
+
+
+def test_lost_rear_data_is_not_reported_as_an_object():
+    from amr_line.line_follow_node import LineFollowNode as Node  # noqa: PLC0415
+
+    said = []
+    msg = types.SimpleNamespace(occupied=True, data_ok=True, detail="", field=1, STRAIGHT=1,
+                                nearest_m=0.5, bearing_deg=90.0)
+    node = types.SimpleNamespace(
+        _rf=msg, _rf_t=100.0, _rf_check="warn", _rf_logged=None, _rf_warned=None, _rf_event_t={},
+        triplog=types.SimpleNamespace(active=False), job=types.SimpleNamespace(state=lj.RUNNING),
+        _event=lambda code, text: said.append(code))
+    node._rear_field = lambda now: Node._rear_field(node, now)
+    Node._rear_field_tick(node, 100.0)
+    msg.data_ok, msg.detail = False, "the rear scan is stale"
+    Node._rear_field_tick(node, 100.1)
+    Node._rear_field_tick(node, 100.2)
+    assert said == ["REAR_FIELD_OCCUPIED", "REAR_SCANNER_SILENT"]

@@ -241,3 +241,22 @@ def test_the_report_zip_has_them(tmp_path, monkeypatch):
     name = reports.build(str(tmp_path), {}, [], {}, [], note="t")
     with zipfile.ZipFile(os.path.join(reports._dir(str(tmp_path)), name)) as z:
         assert "logs/recorded_events.jsonl" in z.namelist()
+
+
+# ---- the rear software field ------------------------------------------------------------------------
+
+
+def test_the_rear_field_row_says_an_object_or_lost_data_and_lost_data_once():
+    def rows(line="RUNNING", dh=None, **rear):
+        s = _line(line)
+        s.update(rear_field={"occupied": True, "data_ok": True, "detail": "", **rear}, device_health=dh)
+        return [r["code"] for r in view.standing(s)]
+
+    assert rows() == ["REAR_FIELD_OCCUPIED"]
+    assert rows(data_ok=False, detail="stale") == ["REAR_SCANNER_SILENT"]
+    assert rows(line="IDLE") == [] and rows(occupied=False) == []
+    fitted = health.configured(types.SimpleNamespace(REAR_SOURCE="monitor", STATION_ENABLED=False))
+    got = {d: (health.Row(d, health.OK), 100.0) for d in ("drive_left", "drive_right", "can_bus", "mls_track",
+                                                         "mls_gyro", "dio")}
+    got["rear_scanner"] = (health.Row("rear_scanner", health.LOST, "REAR_SCANNER_SILENT", "gone"), 100.0)
+    assert rows(data_ok=False, dh=health_view.view(got, 100.5, fitted, 300.0)) == ["REAR_SCANNER_SILENT"]

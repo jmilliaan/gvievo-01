@@ -267,3 +267,15 @@ def test_no_trolley_wheel_in_its_field_over_the_whole_angle_range(kind):
 def test_a_wheel_can_rest_in_the_straight_field_past_its_limit():
     """Why a rear_field hold needs a way out (amr_line.job REAR_STUCK_S)."""
     assert any(wheels_occupy(k, p)[rf.STRAIGHT] for k in TYPES for p in (10.0, 20.0, 30.0))
+
+
+def test_silent_odometry_makes_the_angle_unknown_without_waiting_for_the_next_sample():
+    x = rf.RearFields(F, 4, 2)
+    x.odom(100.0, 0.0, 0.4, 0.0)
+    x.hitch.lo = x.hitch.hi = 0.0
+    x.odom(100.02, 0.02, 0.4, 0.0)
+    x.tick(100.1)
+    assert x.field == rf.STRAIGHT
+    x.odom(100.3, 0.02, 0.4, 0.0)  # the same stamp again proves nothing
+    x.tick(100.02 + rf.ODOM_GAP_S + 0.01)
+    assert x.field == rf.TURNING and x.hitch.max_deg() == pytest.approx(math.degrees(F.stop))

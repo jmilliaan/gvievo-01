@@ -84,7 +84,7 @@ class TrolleyNode(LeanNode):
 
     def _on_odom(self, m: Odometry) -> None:
         s = m.header.stamp
-        self.fields.hitch.odom(s.sec + s.nanosec * 1e-9, m.twist.twist.linear.x, m.twist.twist.angular.z)
+        self.fields.odom(time.monotonic(), s.sec + s.nanosec * 1e-9, m.twist.twist.linear.x, m.twist.twist.angular.z)
 
     def _field_tick(self) -> None:
         f = self.fields
@@ -116,7 +116,7 @@ class TrolleyNode(LeanNode):
         m.roi_points = min(int(self.detect.points), 65535)
         m.detail = self.detect.detail
         self._pub.publish(m)
-        silent = state == td.UNKNOWN and bool(self.detect.detail)
+        silent = td.silent(self.detect, now - self._health_t0)
         if silent != self._silent:
             self._silent = silent
             if silent:

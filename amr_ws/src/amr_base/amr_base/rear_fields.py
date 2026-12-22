@@ -175,6 +175,7 @@ class RearFields:
         self.hitch = HitchBound(fields.stop, fields.pivot, fields.length)
         self.field = TURNING
         self._t: float | None = None  # the last usable scan
+        self._odom_at: float | None = None  # when the last new odometry sample arrived, on the node's clock
         self._content, self._content_t = None, 0.0
         self._geom, self._maps = None, {}
         self._lost("no scan yet")
@@ -203,6 +204,12 @@ class RearFields:
                 break
             self._maps[name] = (idx, radii, deg)
         return self._maps
+
+    def odom(self, now: float, t: float, v: float, w: float) -> None:
+        """One odometry sample: `now` the node's clock, t the sample's own stamp. A repeated stamp is no news."""
+        if t != self.hitch._t:
+            self._odom_at = now
+        self.hitch.odom(t, v, w)
 
     def _select(self) -> None:
         worst = self.hitch.max_deg()
@@ -235,6 +242,9 @@ class RearFields:
 
     def tick(self, now: float) -> tuple[bool, bool, str]:
         """(the active field is occupied, data_ok, why not ok). Without data: occupied."""
+        # HitchBound sees a gap only when the next sample comes; while none comes the AGV may be turning.
+        if self._odom_at is not None and now - self._odom_at > ODOM_GAP_S:
+            self.hitch.forget()
         self._select()
         if not self._bad and (self._t is None or now - self._t > STALE_S):
             self._lost("the rear scan is stale")

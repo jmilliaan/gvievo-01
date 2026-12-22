@@ -441,7 +441,8 @@ def _rows() -> tuple[Alarm, ...]:
           "journalctl -u agv-wifi-reconnect."),
         a("REAR_SCANNER_SILENT", WARN, "auto", "No data from the rear scanner",
           "Call maintenance.",
-          "trolley_node saw no /rear/scan within rear.stale_s, a malformed scan, or a repeated scan counter. "
+          "trolley_node saw no /rear/scan within rear.stale_s, a malformed scan, or a repeated scan counter (the "
+          "first 15 s after a start excepted); or a running trip has no usable /amr/rear/field. "
           "The state goes UNKNOWN and needs a full debounce to leave. The stop path is the FX3, not this."),
         a("REAR_FIELD_STOP", WARN, "auto", "Stopped: something is beside or behind the AGV",
           "Clear the area beside and behind the AGV. It goes on by itself, after the warning horn. If a trolley "
@@ -452,7 +453,7 @@ def _rows() -> tuple[Alarm, ...]:
           "stop. An E-stop or MANUAL during it needs Start."),
         a("REAR_FIELD_OCCUPIED", WARN, "auto", "Something is beside or behind the AGV",
           "Look beside and behind the AGV. It does not stop for this.",
-          "rear.field_check warn: /amr/rear/field reads occupied, or its data is missing, on a running trip. "
+          "rear.field_check warn: /amr/rear/field reads occupied on a running trip; lost data is REAR_SCANNER_SILENT. "
           "Trial of the rear fields; the trip log's `rear` rows have every change."),
         a("AT_STATION", INFO, "start_button", "Parked at a station",
           "Press Start when the station work is done; it moves after the start delay.",

@@ -53,6 +53,16 @@ class Params:
         )
 
 
+STARTUP_S = 15.0  # the scanner's driver connects after trolley_node starts
+
+
+def silent(detect: TrolleyDetect, up_s: float) -> bool:
+    """REAR_SCANNER_SILENT: no usable scan. Not while the first scans may still be on their way."""
+    if detect.state != UNKNOWN or not detect.detail:
+        return False
+    return up_s > STARTUP_S or detect.detail not in ("no scan yet", "no scan")
+
+
 class TrolleyDetect:
     def __init__(self, params: Params) -> None:
         self.p = params

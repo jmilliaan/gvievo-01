@@ -243,3 +243,13 @@ def test_the_rear_index_and_polarity_are_the_named_exception_to_scanner_fields()
     f = td.RearField(0.5, 0, 3, False)
     f.update(0.0, [True], 3, [True])
     assert f.read(0.1)[0] == td.FIELD_CLEAR, "rear polarity: True = clear"
+
+
+def test_no_silent_alarm_while_the_driver_is_still_connecting():
+    d = td.TrolleyDetect(P)
+    assert not td.silent(d, 3.0)
+    d.tick(3.0)
+    assert not td.silent(d, 3.0)
+    assert td.silent(d, td.STARTUP_S + 0.1), "a scanner that never came is said"
+    d.scan(0.0, [], -1.0, 0.1, 0.1, 40.0)  # a scan, but malformed: said at once
+    assert td.silent(d, 3.0)

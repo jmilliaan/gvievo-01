@@ -214,8 +214,9 @@ def standing(state: dict[str, Any]) -> list[dict]:
         add(line["code"], line.get("message", ""))
 
     rear_field = state.get("rear_field")
-    if rear_field and rear_field.get("occupied") and line and line.get("state_name") == "RUNNING":
-        add("REAR_FIELD_OCCUPIED", rear_field.get("detail") or "the rear lidar's field is occupied")
+    rear_running = bool(rear_field and line and line.get("state_name") == "RUNNING")
+    if rear_running and rear_field.get("data_ok") and rear_field.get("occupied"):
+        add("REAR_FIELD_OCCUPIED", "the rear lidar's field is occupied")
 
     # The scanner is the one failure nothing else reports: its driver is an optional
     # launch member, so an unplugged sensor kills mapping, navigation and localisation
@@ -242,6 +243,10 @@ def standing(state: dict[str, Any]) -> list[dict]:
     # (agv_core.health.standing). None: nothing publishes DeviceHealth (not rebuilt, a sim).
     for f in device_findings(state.get("device_health")):
         add(f.code, f.detail)
+    # Lost rear data on a running trip, unless the rear scanner's health row says it already.
+    if rear_running and not rear_field.get("data_ok") and not any(
+            r["code"] == "REAR_SCANNER_SILENT" for r in out):
+        add("REAR_SCANNER_SILENT", rear_field.get("detail", ""))
 
     loc = state.get("localization")
     # Localisation only matters where the vehicle navigates by it: in IDLE (no layer)
