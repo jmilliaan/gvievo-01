@@ -656,7 +656,7 @@ engineer's note. Generated from `agv_core/alarms.py`.
 | `AT_STATION` | info | Parked at a station | Press Start when the station work is done; it moves after the start delay. | A trip's station stop (amr_line.site_run): a measured stop over stop_distance_m, then a LineState HOLD with cause 'station'. The Home stop ends the run (DONE) instead. |
 | `START_REFUSED_NO_TROLLEY` | info | Start refused: no trolley detected | Hitch the trolley, then press Start. | station.enabled: a Start at ATT or ME-n needs the rear lidar to read a trolley. The press is dropped, not remembered. Check the zone calibration if a trolley is on (rear.* in the profile). |
 | `START_REFUSED_TROLLEY_ON` | info | Start refused: a trolley is still detected | Unhitch the trolley and move it clear, then press Start. | station.enabled: a Start at MW-n needs the rear lidar to read no trolley. Also refused while the trolley stands in the zone unhitched (plan O9). A person in the zone reads the same. |
-| `TRIP_HELD_RESET` | info | Stopped by Reset: the trip goes on | Press Start to continue the trip. To end it instead, hold Reset for 3 s (or End trip on Run). | Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a trip holds it and never ends it; Reset held 3 s under AUTO, or Run -> End trip, ends it. |
+| `TRIP_HELD_RESET` | info | Stopped by Reset: the trip goes on | Press Start to continue the trip. To end it instead, hold Reset for 2 s (or End trip on Run). | Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a trip holds it and never ends it; Reset held 2 s (AUTO or MANUAL), or Run -> End trip, ends it. |
 
 ### Cleared by: reset button
 

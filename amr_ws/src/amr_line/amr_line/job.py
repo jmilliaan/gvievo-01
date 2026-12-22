@@ -118,7 +118,7 @@ import math
 from agv_core import canmon, config
 
 from amr_base import hold_policy, wire
-from amr_line import marker_reader, order
+from amr_line import end_combo, marker_reader, order
 
 # LineState.msg, and not free to change - see the module docstring.
 IDLE, ARMED, RUNNING, HOLD, DONE, FAULT = 0, 1, 2, 3, 4, 5
@@ -156,7 +156,7 @@ _HOLD_TEXT = {"authority": "authority lost: {why}",
 # TRIP RECOVERY (manuals/trip-recovery-plan.md, owner 2026-12-09, D1-D3). A trip under way survives
 # what used to end it: a Reset (hold `operator`), the selector leaving AUTO (hold `manual`, or the hold
 # it was in, with a MANUAL spell), the lease withdrawn (hold `authority`), the tape lost (hold
-# `off_tape`). Each waits for a physical Start and the warning. Reset held END_HOLD_S under AUTO, or
+# `off_tape`). Each waits for a physical Start and the warning. Reset held END_HOLD_S, or
 # End trip on the Run page, ends it (end_trip).
 #
 # After a MANUAL spell the position is trusted only for a short jog: wheel travel (either way) within
@@ -951,7 +951,7 @@ class FollowJob:
         return self.state in (RUNNING, HOLD)
 
     def end_trip(self, why):
-        """End the trip on purpose (D2): Reset held END_HOLD_S under AUTO, or End trip on the Run page.
+        """End the trip on purpose (D2): Reset held END_HOLD_S (AUTO or MANUAL), or End trip on the Run page.
         The order ends TRIP_ABORTED, the station holds Z1 as for any early end. (ok, message)."""
         if not self._trip_under_way():
             return False, "no trip under way"
@@ -967,7 +967,8 @@ class FollowJob:
             self._premove_cancel("Reset")
         elif self.state == RUNNING:
             self._hold("operator", "Reset pressed")
-        note = "Reset seen: Start continues the trip; Reset held 3 s (or End trip on Run) ends it"
+        note = (f"Reset seen: Start continues the trip; Reset held {end_combo.END_HOLD_S:g} s "
+                "(or End trip on Run) ends it")
         if not self._hold_note:
             self._hold_note = note
         self.reason = f"held ({self.hold_cause}): {note}"
@@ -1071,7 +1072,8 @@ class FollowJob:
         if self._need_pos:
             self.reason = (f"held ({cause}): {NEEDS_POSITION} ({self._need_pos}): in MANUAL put the AGV "
                            f"on the "
-                           f"tape at a stop or junction of the trip, then I am at on Run; or end the trip")
+                           f"tape at a stop or junction of the trip, then I am at on Run; or end the trip "
+                           f"(hold Reset {end_combo.END_HOLD_S:g} s)")
             return 0.0, 0.0
         if self._selector_left(i):
             self.reason = f"held ({cause}): MANUAL: jog as needed, then AUTO and Start"

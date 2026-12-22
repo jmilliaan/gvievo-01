@@ -117,9 +117,9 @@ def _rows() -> tuple[Alarm, ...]:
           "Call the engineer: the tape sensor is not keeping up.",
           "Line hold cause 'rate': track_hz below the PID's rate gate (SDO fallback reads ~10 Hz)."),
         a("TRIP_HELD_RESET", INFO, "start_button", "Stopped by Reset: the trip goes on",
-          "Press Start to continue the trip. To end it instead, hold Reset for 3 s (or End trip on Run).",
+          "Press Start to continue the trip. To end it instead, hold Reset for 2 s (or End trip on Run).",
           "Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a "
-          "trip holds it and never ends it; Reset held 3 s under AUTO, or Run -> End trip, ends it."),
+          "trip holds it and never ends it; Reset held 2 s (AUTO or MANUAL), or Run -> End trip, ends it."),
         a("TRIP_HELD_MANUAL", WARN, "start_button", "Held: the selector went to MANUAL during the trip",
           "Jog as needed, then AUTO and press Start. If Run shows 'position needed', use I am at there.",
           "Line layer hold cause 'manual' (trip-recovery D3): the trip is kept. After the spell the position "

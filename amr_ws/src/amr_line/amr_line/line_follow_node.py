@@ -728,9 +728,8 @@ class LineFollowNode(LeanNode):
         start_held, reset_held = bool(getattr(m, "start_held", False)), bool(getattr(m, "reset_held", False))
         if self._home_combo.tick(now, bool(m.valid), bool(m.mode_auto), start_held, reset_held):
             self._at_home(f"panel: Start + Reset held {home_combo.HOLD_S:g} s")
-        # End trip from the panel (trip-recovery D2): Reset alone held 3 s under AUTO.
-        if self._end_press.tick(now, bool(m.valid), bool(m.mode_auto), start_held, reset_held,
-                                bool(m.reset_edge)):
+        # End trip from the panel (trip-recovery D2): Reset alone held END_HOLD_S, AUTO or MANUAL.
+        if self._end_press.tick(now, bool(m.valid), start_held, reset_held, bool(m.reset_edge)):
             self._end_trip(f"panel: Reset held {end_combo.END_HOLD_S:g} s")
 
     def _end_trip(self, how):
