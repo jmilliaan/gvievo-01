@@ -231,8 +231,8 @@
   },
   "rear": {
     "source": "none",
-    "sensor_ip": "192.168.3.11",
-    "host_ip": "192.168.3.2",
+    "sensor_ip": "192.168.1.11",
+    "host_ip": "192.168.1.10",
     "port": 6061,
     "field_output_index": 0,
     "no_trolley_case": -1,
