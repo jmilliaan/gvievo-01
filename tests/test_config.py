@@ -391,6 +391,8 @@ def test_config_profile():
             lambda d: d["rear"].update(source="monitor", field_check="slow"), "rear.field_check")
     refuses("a rear field check without the rear lidar is refused",
             lambda d: d["rear"].update(source="none", field_check="warn"), "rear.field_check")
+    refuses("a rear field_fast_mps of 0, the straight field at any speed, is refused",
+            lambda d: d["rear"].update(field_fast_mps=0.0), "rear.field_fast_mps")
     refuses("a rear field_min_beams wider than a leg at 3 m is refused",
             lambda d: d["rear"].update(field_min_beams=9), "rear.field_min_beams")
     refuses("a no-trolley case of 0, the driver's value for no case data, is refused",

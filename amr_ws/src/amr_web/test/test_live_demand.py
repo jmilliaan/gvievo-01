@@ -273,5 +273,5 @@ def test_rear_points_and_outlines_come_out_behind_and_on_the_right_side():
     out = rear_outlines(rf.Fields.load(), -0.3229, 0.0, math.pi)
     assert set(out) == {"turning", "straight"}
     ys = [y for _, y in out["straight"]]
-    assert abs(max(ys) - 0.8) < 0.01 and abs(min(ys) + 0.8) < 0.01, "the owner's 0.8 m to each side"
+    assert abs(max(ys) - 0.7) < 0.01 and abs(min(ys) + 0.7) < 0.01, "the owner's 0.7 m to each side"
     assert abs(min(x for x, _ in out["turning"]) + 0.56) < 0.01 and len(out["straight"]) < 200

@@ -15,7 +15,8 @@ A trolley on fixed rear wheels, its axle L behind the hook pivot, the pivot `a` 
 Both ends of the range are integrated, each with the worst L of all trolley types plus an allowance for wheel
 slip. It starts at the hook's stops (+/-84.8 deg) and closes only by driving forward, about 10 m of
 straight, so an unknown trolley reads `turning` until the travel proves otherwise. The straight field is used
-only while the whole range is within the study's limit. A standstill of FORGET_S opens the range again:
+only while the whole range is within the study's limit AND the vehicle drives at high speed (owner,
+2026-12-22): forward at rear.field_fast_mps or more, until FAST_BAND_MPS below it. A standstill of FORGET_S opens the range again:
 trolleys are swapped at stops. A trolley pushed by hand sooner than that is not seen.
 
 MISSING DATA IS OCCUPIED: no scan, a stale or frozen one, or one that does not cover the field. A beam that
@@ -41,8 +42,9 @@ PATH = os.path.join(config.PROFILE_DIR, "rear", "rear_scan_fields.json")
 # The owner took the trimmed field (2026-12-22): 100 mm to every trolley 1 wheel, where the study's
 # straight field has none sideways to trolley E's at 5 deg.
 STRAIGHT_FIELD, TURNING_FIELD = "straight_trimmed", "turning"
-# The owner cut the straight field at 0.8 m to each side of the scanner (2026-12-22); the study's reaches 3 m.
-SIDE_LIMIT_M = 0.8
+# The owner cut the straight field at 0.7 m to each side of the scanner (2026-12-22, 0.8 m before that); the
+# study's reaches 3 m.
+SIDE_LIMIT_M = 0.7
 
 STALE_S = 0.15  # the study's project_reference_timeout; scans come every 59 ms
 FROZEN_S = 0.5  # the same ranges, bit for bit, this long
@@ -52,6 +54,7 @@ LEAVE_MARGIN_DEG = 1.0
 FORGET_S = 10.0  # standing this long: the trolley may be another one
 ODOM_GAP_S = 0.25  # an odometry gap longer than this proves nothing about the angle
 V_STILL, W_STILL = 0.005, 0.01  # m/s, rad/s
+FAST_BAND_MPS = 0.05  # the straight field is left this much below rear.field_fast_mps
 SLIP_V, SLIP_W = 0.01, 0.03  # rad per m driven, rad per rad turned: allowance for slip and calibration
 
 
@@ -193,7 +196,8 @@ class _Verdict:
 
 
 class RearFields:
-    def __init__(self, fields: Fields, min_beams: int, min_scans: int) -> None:
+    def __init__(self, fields: Fields, min_beams: int, min_scans: int, fast_mps: float = 0.75) -> None:
+        self.fast_mps, self.fast = float(fast_mps), False
         self.fields, self.min_beams, self.min_scans = fields, int(min_beams), int(min_scans)
         self.hitch = HitchBound(fields.stop, fields.pivot, fields.length)
         self.field = TURNING
@@ -208,6 +212,10 @@ class RearFields:
         """One odometry sample, received at `now`. A repeated stamp is no news."""
         if t != self._odom_stamp:
             self._odom_stamp, self._odom_t = t, now
+            if v >= self.fast_mps:
+                self.fast = True
+            elif not v >= self.fast_mps - FAST_BAND_MPS:  # NaN is not fast
+                self.fast = False
         self.hitch.odom(t, v, w)
 
     def _lost(self, why: str) -> None:
@@ -237,10 +245,10 @@ class RearFields:
 
     def _select(self) -> None:
         worst = self.hitch.max_deg()
-        if worst <= self.fields.enter:
-            self.field = STRAIGHT
-        elif worst >= self.fields.leave:
+        if not self.fast or worst >= self.fields.leave:
             self.field = TURNING
+        elif worst <= self.fields.enter:
+            self.field = STRAIGHT
 
     def scan(self, now: float, ranges, angle_min: float, angle_inc: float, range_min: float) -> None:
         r = np.asarray(ranges, dtype=float)
@@ -267,6 +275,7 @@ class RearFields:
     def tick(self, now: float) -> tuple[bool, bool, str]:
         """(the active field is occupied, data_ok, why not ok). Without data: occupied."""
         if self._odom_t is None or now - self._odom_t > ODOM_GAP_S:
+            self.fast = False
             self.hitch.forget()  # silent odometry proves nothing about the angle (AGV-1's review)
         self._select()
         if not self._bad and (self._t is None or now - self._t > STALE_S):

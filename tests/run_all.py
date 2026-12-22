@@ -193,7 +193,8 @@ MODULES = [
 # + 5 (2026-12-17): test_supply_pdo - the TPDO3 free check (factory default 4000 0380h + node is free).
 # + 1 (2026-12-22): tape_loc.home_fork_anchor must be a bool (test_config).
 # + 3 (2026-12-22): rear.field_check and field_min_beams refusals (test_config).
-EXPECTED_CHECKS = 960
+# + 1 (2026-12-22): the rear.field_fast_mps range (test_config).
+EXPECTED_CHECKS = 961
 
 
 # An exception on a helper thread only prints a traceback by default - the

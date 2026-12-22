@@ -34,10 +34,11 @@ def test_the_trolley_swings_to_the_left_in_a_left_turn_and_the_lidar_sees_it_the
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_trip_with_a_trolley_never_occupies_the_fields_by_itself(kind):
-    """Straight, both turns and straight again: the hitch angle is found from odometry alone."""
+    """Straight at normal and high speed, both turns: the hitch angle is found from odometry alone."""
     t, x = TowedTrolley(DOC, kind), rf.RearFields(rf.Fields.load(), 4, 2)
     rng, now, seen = np.random.default_rng(0), 0.0, set()
-    legs = [(0.45, 0.0, 25), (0.4, 0.27, 5), (0.45, 0.0, 25), (0.4, -0.27, 5), (0.45, 0.0, 25)]
+    legs = [(0.45, 0.0, 25), (0.9, 0.0, 5), (0.4, 0.27, 5), (0.45, 0.0, 25), (0.9, 0.0, 5), (0.4, -0.27, 5),
+            (0.9, 0.0, 15)]
     for v, w, secs in legs:
         for k in range(int(secs / 0.02)):
             now += 0.02

@@ -223,6 +223,7 @@ PL: the data comes over Ethernet. Protecting people behind the vehicle is the FX
 |---|---|---|
 | `source` | `monitor` | driver and `trolley_node`; the uncalibrated trolley reading stays out of the trips. `scanner` only after the calibration |
 | `field_check` | `stop` | AUTO stops like front warning 2 and goes on by itself. `warn` = alarm only, `off` = not evaluated |
+| `field_fast_mps` | absent = `0.75` | the straight field (0.7 m to each side) is used only when driving straight at this speed or more; else only the small turning field |
 | `sensor_ip`, `host_ip`, `port` | `192.168.1.11`, `192.168.1.10`, `6061` | `port` is never the front's 6060 |
 | `laser_x_m`, `laser_z_m`, `laser_yaw_rad` | `-0.3229`, `0.019`, `3.14159` | the mount, from the drive axle's centre |
 
@@ -234,7 +235,8 @@ ros2 topic hz /rear/scan                 # about 17 Hz
 ros2 topic echo --once /amr/rear/field   # data_ok: true, occupied: false
 ```
 
-   Then hold a box beside the vehicle, 0.5 m from the scanner: `occupied` turns true and `bearing_deg` is about
+   Then hold a box beside the vehicle, 0.4 m from the scanner (parked, only the turning field is active; it ends at
+   0.5 m): `occupied` turns true and `bearing_deg` is about
    90 on the left, -90 on the right. Sides swapped means the scanner is mounted upside down.
 
 Nothing in this guide changes those. The profile (`profiles/agv-01.json`) must

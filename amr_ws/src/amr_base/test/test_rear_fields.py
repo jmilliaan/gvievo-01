@@ -35,13 +35,13 @@ def fields(straight=False):
     x = rf.RearFields(F, 4, 2)
     if straight:
         x.hitch.lo = x.hitch.hi = 0.0
-        x._odom_t = math.inf  # odometry is not what these tests are about
+        x._odom_t, x.fast = math.inf, True  # odometry is not what these tests are about
     return x
 
 
 def pick(x):
     """The field for the angle range as it stands."""
-    x._odom_t = math.inf
+    x._odom_t, x.fast = math.inf, True
     x.tick(0.0)
 
 
@@ -51,16 +51,16 @@ def test_the_file_is_the_study_and_the_lengths_are_plausible():
     assert F.radius[rf.TURNING][1].max() == 0.6
 
 
-def test_the_straight_field_ends_0_8_m_to_each_side_and_is_the_study_s_inside_that():
+def test_the_straight_field_ends_0_7_m_to_each_side_and_is_the_study_s_inside_that():
     """The owner's cut, 2026-12-22."""
     with open(rf.PATH) as fh:
         study = np.array(json.load(fh)["optional_fields"]["straight_trimmed"]["radius_mm_by_beam"]["values"]) / 1000
     start, radii = F.radius[rf.STRAIGHT]
     side = radii * np.cos(np.radians(-47.5 + (start + np.arange(len(radii))) / 6))
-    assert side.max() == pytest.approx(0.8) and side.min() == pytest.approx(-0.8)
-    whole = np.abs(side) < 0.8 - 1e-9
+    assert side.max() == pytest.approx(0.7) and side.min() == pytest.approx(-0.7)
+    whole = np.abs(side) < 0.7 - 1e-9
     assert whole.any() and np.array_equal(radii[whole], study[whole]) and np.all(radii <= study)
-    for d, want in ((0.75, True), (0.85, False)):
+    for d, want in ((0.65, True), (0.75, False)):
         for a in (0.0, 180.0):
             assert feed(fields(straight=True), targets=[(a - 2, a + 2, d)])[0] is want
 
@@ -191,11 +191,11 @@ def test_straight_only_after_enough_travel_and_left_before_5_deg_in_a_curve():
 def test_silent_odometry_forgets_the_angle_on_the_node_s_clock():
     """AGV-1's review: the range was only dropped when the next sample arrived."""
     x = fields()
-    x.odom(0.0, 0.0, 0.0, 0.0)
+    x.odom(0.0, 0.0, 0.85, 0.0)
     x.hitch.lo = x.hitch.hi = 0.0
     x.tick(rf.ODOM_GAP_S - 0.01)
     assert x.field == rf.STRAIGHT
-    x.odom(0.2, 0.0, 0.0, 0.0)  # the same stamp again: a frozen publisher is silence too
+    x.odom(0.2, 0.0, 0.85, 0.0)  # the same stamp again: a frozen publisher is silence too
     x.tick(rf.ODOM_GAP_S + 0.01)
     assert x.field == rf.TURNING and x.hitch.max_deg() == pytest.approx(84.8)
 
@@ -213,19 +213,42 @@ def test_a_long_stop_or_an_odometry_gap_forgets_the_angle():
     assert h.max_deg() == pytest.approx(84.8)
 
 
-def test_a_person_in_the_side_lobe_stays_seen_when_the_standstill_changes_the_field():
-    """AGV-1's review: the turning field reads clear with the person still there."""
+def test_a_person_in_the_side_lobe_stays_seen_when_braking_changes_the_field():
+    """AGV-1's review: the turning field reads clear with the person still there. Braking for them is enough."""
     x = fields()
-    x.odom(-0.06, -0.06, 0.0, 0.0)
+    x.odom(0.0, 0.0, 0.85, 0.0)
     x.hitch.lo = x.hitch.hi = 0.0
-    for k in range(200):
-        x.odom(0.06 * k, 0.06 * k, 0.0, 0.0)
-        x.scan(0.06 * k, scan((-5, 5, 0.7)), A_MIN, A_INC, 0.1)
-        x.tick(0.06 * k)
-        if k == 100:
-            assert x.field == rf.STRAIGHT and x.active.occupied
-    assert x.field == rf.TURNING and not x.active.occupied
-    assert x.read[rf.STRAIGHT].occupied
+    v, seen = 0.85, []
+    for k in range(1, 100):
+        t = 0.06 * k
+        x.odom(t, t, v, 0.0)
+        x.scan(t, scan((-5, 5, 0.6)), A_MIN, A_INC, 0.1)
+        x.tick(t)
+        seen.append((x.field, x.active.occupied, x.read[rf.STRAIGHT].occupied))
+        v = max(0.0, v - 0.03) if x.read[rf.STRAIGHT].occupied else v
+    assert (rf.STRAIGHT, True, True) in seen
+    assert seen[-1] == (rf.TURNING, False, True)
+
+
+def test_the_straight_field_needs_straight_and_high_speed():
+    """Owner, 2026-12-22. AGV-2: normal 0.50, normal+ 0.65, high 0.85 m/s; AGV-1 high 0.90."""
+    def field(v, deg, was=rf.TURNING):
+        x = fields()
+        x.odom(0.0, 0.0, 0.85 if was == rf.STRAIGHT else 0.0, 0.0)
+        x.hitch.lo = x.hitch.hi = 0.0
+        x.tick(0.0)
+        assert x.field == was
+        x.odom(0.02, 0.02, v, 0.0)
+        x.hitch.lo = x.hitch.hi = math.radians(deg)
+        x.tick(0.02)
+        return x.field
+
+    assert field(0.82, 0.0) == field(0.85, 2.9) == field(0.90, 0.0) == rf.STRAIGHT
+    assert field(0.50, 0.0) == field(0.66, 0.0) == field(0.74, 0.0) == rf.TURNING, "straight but slow"
+    assert field(0.85, 3.5) == field(0.85, 20.0) == rf.TURNING, "fast but not straight"
+    assert field(0.72, 0.0, was=rf.STRAIGHT) == rf.STRAIGHT, "no flicker around 0.75"
+    assert field(0.66, 0.0, was=rf.STRAIGHT) == field(0.85, 4.1, was=rf.STRAIGHT) == rf.TURNING
+    assert field(float("nan"), 0.0, was=rf.STRAIGHT) == field(-0.85, 0.0) == rf.TURNING
 
 
 # ---- the trolleys' own wheels, from the study file --------------------------------------------------
