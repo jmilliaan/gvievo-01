@@ -121,20 +121,22 @@ def _rows() -> tuple[Alarm, ...]:
           "Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a "
           "trip holds it and never ends it; Reset held 2 s (AUTO or MANUAL), or Run -> End trip, ends it."),
         a("TRIP_HELD_MANUAL", WARN, "start_button", "Held: the selector went to MANUAL during the trip",
-          "Jog as needed, then AUTO and press Start. If Run shows 'position needed', use I am at there.",
+          "Jog as needed, back onto the trip's tape, then AUTO and press Start. If the screen names a place, check "
+          "it first; if it says 'position needed', do what it says.",
           "Line layer hold cause 'manual' (trip-recovery D3): the trip is kept. After the spell the position "
-          "is trusted for up to 2 m of wheel travel and 30 deg of turn; beyond that the trip needs I am at."),
+          "is trusted for up to 2 m of wheel travel and 30 deg of turn; beyond that, or with the wheel counts lost, "
+          "the map (AMCL) gives the place back in AUTO and Start takes it (map_position, 2026-12-22), or I am at."),
         a("TRIP_OFF_TAPE", WARN, "start_button",
           "Stopped: the tape is not under the sensor (the trip is kept)",
           "Put the vehicle back on the tape (MANUAL if needed), then AUTO and press Start.",
           "Line layer hold cause 'off_tape' (trip-recovery R3): tape lost, a corner or a post-U-turn search "
           "that did not find it. It was a FAULT that ended the trip."),
         a("TRIP_POSITION_NEEDED", WARN, "operator", "Held: tell it where it is on the trip",
-          "Selector MANUAL, put the vehicle on the tape at a stop or junction of the trip, pick it under "
-          "Run -> Position (I am at), then AUTO and Start. Or end the trip.",
+          "MANUAL: put the vehicle back on the trip's tape, away from junctions. Then AUTO, check the place on the "
+          "screen and press Start. Or use Run -> Position (I am at), or end the trip.",
           "Line layer hold cause 'relocate' (trip-recovery R3/R5): a wrong branch, a fork not seen, a U-turn "
-          "that could not go on, or a MANUAL spell too long to trust. I am at restarts the locator at the "
-          "point (checked against AMCL when READY) and the trip carries on from there."),
+          "that could not go on, or a MANUAL spell too long to trust. After a MANUAL spell the map gives the place "
+          "(map_position); I am at restarts the locator at a picked point (checked against AMCL when READY)."),
         a("AUTHORITY_LOST", WARN, "start_button", "Stopped: the vehicle lost permission to drive",
           "Put the selector back to AUTO and press Start.",
           "Line hold cause 'authority': lease/permit withdrawn or the selector left AUTO."),

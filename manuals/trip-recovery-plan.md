@@ -233,6 +233,27 @@ power cycle clears is in the module or the network.
 | any time | R9, R10 | — (R10 grows with each step) |
 | after step 1 on the vehicle | DI09 bench §9.4, then `estop_signal_enabled: true` per unit | D6, R8 |
 
+## 4b. As built, 2026-12-22: the place from the map (R5b, owner's go the same day)
+
+`amr_line/map_position.py`. After a MANUAL spell with the position lost, the operator only turns the selector
+back to AUTO. The screen names the place the map (AMCL) gives; a Start takes it and the usual warning follows.
+I am at still works as before.
+
+- **When:** a trip held with "position needed" after a MANUAL spell. A position fault with no MANUAL spell still
+  waits for a person to move the AGV. A short trusted jog (2 m, 30 deg) resumes as before.
+- **The pose must fit:** within 0.3 m of the trip's tape, facing its way within 20 deg, one place only, one tape
+  under the sensor, no other taught tape as close.
+- **Two Starts within 10 s** when localization reads LOST, when the trip did not know its place before, or when the
+  place is more than 1 m further from the hold than the hand travel. The locator then restarts at sigma 0.25 m, so
+  no RELEASE zone is let go before a junction or AMCL confirms the place.
+- **Refused, with the reason on the screen:** 0.6 m before a junction's fork to 1 m past its node; an unserved stop
+  behind; before the U-turn once it was made; more than 1 m before ATT once it was served; a zone already given back;
+  inside a zone with no grant.
+- **At HOME** (owner's rule): ATT never reached: the trip starts again. All stops served: Start finishes the trip.
+  Otherwise Start ends the trip and nothing moves.
+- **Proven offline only** (all 10 logged MANUAL cases). Floor checks: a jog of 3 m or more on plain tape; back to HOME
+  before ATT; back to HOME with the trolley on; next to a fork (refused); after the U-turn.
+
 ## 4a. As built, 2026-12-09 (dev box only, uncommitted)
 
 Phase 1 and Phase 2 are built. Laptop tests: amr_line 800 passed, with the same 8 Windows failures as

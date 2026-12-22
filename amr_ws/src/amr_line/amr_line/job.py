@@ -160,8 +160,8 @@ _HOLD_TEXT = {"authority": "authority lost: {why}",
 # End trip on the Run page, ends it (end_trip).
 #
 # After a MANUAL spell the position is trusted only for a short jog: wheel travel (either way) within
-# MANUAL_TRUST_M and a net turn within MANUAL_TRUST_DEG. Otherwise "position needed": I am at
-# (relocate) or End trip. The yaw is integrated only while the wheels move, so a gyro bias at rest
+# MANUAL_TRUST_M and a net turn within MANUAL_TRUST_DEG. Otherwise "position needed": the map gives the
+# place back in AUTO and a Start takes it (map_position, 2026-12-22), or I am at, or End trip. The yaw is integrated only while the wheels move, so a gyro bias at rest
 # adds nothing.
 MANUAL_TRUST_M = 2.0
 MANUAL_TRUST_DEG = 30.0
@@ -396,7 +396,10 @@ class FollowJob:
         self.continue_armed = False  # guide page: the next Start continues this run (same phase)
         self._end_gone = 0          # ticks the tape has been gone with a U-turn read pending
         self._manual = None         # a MANUAL spell during a held trip: {"travel", "yaw_deg", "unknown"}
-        self._need_pos = ""         # why this held trip needs I am at (relocate) before a Start
+        self._need_pos = ""         # why this held trip needs its position (map, I am at) before a Start
+        self.map_fix = None         # TapeRuntime.map_fix, map_take: the place from the map (the node sets
+        self.map_take = None        # them; None = I am at only)
+        self._map_asked = None      # (time, S) of a first Start on a place that needs a second one
         self._moved_by_hand = False  # the resume after a MANUAL spell or I am at: the PID starts afresh
         if self.trip is not None:
             self._trip_abort("reset")
@@ -1007,9 +1010,10 @@ class FollowJob:
         self._hold("authority", why)
         return 0.0, 0.0
 
-    @staticmethod
-    def _new_spell():
-        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": ""}
+    def _new_spell(self, S=None):
+        """S: where the trip stood when the spell began, None when it did not know."""
+        self._map_asked = None
+        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": "", "S": S}
 
     def _to_manual(self, why):
         """D3: the selector left AUTO during a trip. RUNNING holds `manual`; a hold keeps its story if
@@ -1023,7 +1027,8 @@ class FollowJob:
                 self.tape.drop_high("hold (manual)")
             self.hold_cause = "manual"
             self._hold_since = self._auto_since = None
-        self._manual = self._new_spell()
+        known = not self._need_pos and not (self._loc or {}).get("lost")
+        self._manual = self._new_spell(getattr(self.tape, "S", None) if known else None)
         self.reason = f"held ({self.hold_cause}): MANUAL: jog as needed, then AUTO and Start"
         if self.tape is not None:
             self.tape.events.append(("warn", f"selector left AUTO during the trip: held ({self.hold_cause}); "
@@ -1070,9 +1075,13 @@ class FollowJob:
             if self.tape is not None:
                 self.tape.events.append(("warn", f"{NEEDS_POSITION}: {why}"))
         if self._need_pos:
-            self.reason = (f"held ({cause}): {NEEDS_POSITION} ({self._need_pos}): in MANUAL put the AGV "
-                           f"on the "
-                           f"tape at a stop or junction of the trip, then I am at on Run; or end the trip "
+            by_map = self.map_fix is not None and self._manual is not None
+            if by_map and i.panel_valid and i.panel_auto:
+                return self._map_tick(i, pre)
+            how = ("in MANUAL put the AGV back on the trip's tape, then AUTO: the map finds the place; or I am "
+                   "at on Run" if self.map_fix is not None else
+                   "in MANUAL put the AGV on the tape at a stop or junction of the trip, then I am at on Run")
+            self.reason = (f"held ({cause}): {NEEDS_POSITION} ({self._need_pos}): {how}; or end the trip "
                            f"(hold Reset {end_combo.END_HOLD_S:g} s)")
             return 0.0, 0.0
         if self._selector_left(i):
@@ -1090,6 +1099,63 @@ class FollowJob:
         self.reason = (f"held ({cause}): back in AUTO: press Start to continue the trip"
                        + (f" ({p})" if p else ""))
         return 0.0, 0.0
+
+    def _map_choice(self, i):
+        """(map_position.Choice, Fix): the place the map gives this trip, against what the trip has done."""
+        from amr_line import map_position as mp  # noqa: PLC0415
+
+        t = self.tape
+        fix = self.map_fix(t.route.ident)
+        return mp.choose(fix, t.route, self.trip, reached=t.attach_reached(), back=t.phase == "back",
+                         zones=t.rz, granted=t.zone_granted, trolley=i.trolley,
+                         tracks=(i.sensor or {}).get("tracks")), fix
+
+    def _map_tick(self, i, pre):
+        """Back in AUTO with the position lost (owner, 2026-12-22): the map gives the place and a Start takes
+        it, then the warning as for any Start. A place that is not sure needs a second Start."""
+        from amr_line import map_position as mp  # noqa: PLC0415
+
+        cause, m = self.hold_cause, self._manual
+        pick, fix = self._map_choice(i)
+        end = f"or end the trip (hold Reset {end_combo.END_HOLD_S:g} s)"
+        if pick.kind == "no":
+            self._map_asked = None
+            self.reason = (f"held ({cause}): {NEEDS_POSITION}: {pick.text}. MANUAL to move it, or I am at on "
+                           f"Run; {end}")
+            return 0.0, 0.0
+        p = self._prerequisite(i, torque=False) or ("" if self._tape_seen(i) else "the tape is not under the "
+                                                    "sensor") or ("" if i.wheels_still else "the wheels move")
+        press = i.start_edge and not p
+        if pick.kind == "end":
+            if press:
+                self.end_trip(f"Start at {self.site['HOME']}, the trip half done")
+                return 0.0, 0.0
+            self.reason = f"held ({cause}): the map has the AGV at {pick.text}" + (f" ({p})" if p else "")
+            return 0.0, 0.0
+        doubt = "" if fix.sure else fix.note
+        if not doubt and (m["S"] is None or abs(pick.S - m["S"]) > m["travel"] + mp.PLAUSIBLE_M):
+            doubt = ("the trip did not know its place before" if m["S"] is None else
+                     f"{abs(pick.S - m['S']):.1f} m from where it was held, moved {m['travel']:.1f} m by hand")
+        asked = self._map_asked
+        if asked is not None and (i.now - asked[0] > mp.CONFIRM_S or abs(asked[1] - pick.S) > mp.LATERAL_M):
+            asked = self._map_asked = None
+        if press and doubt and asked is None:
+            self._map_asked = asked = (i.now, pick.S)
+            press = False
+        if not press:
+            ask = ("check the place, then press Start again to continue" if asked is not None else
+                   "press Start twice to continue" if doubt else "press Start to continue the trip")
+            self.reason = (f"held ({cause}): the map has the AGV at {pick.text}: {ask}; {end}"
+                           + (f" ({doubt})" if doubt else "") + (f" ({p})" if p else ""))
+            return 0.0, 0.0
+        ok, why = self.map_take(pick.S, self.tape.route.ident,
+                                mp.SIGMA_SURE_M if not doubt else mp.SIGMA_UNSURE_M)
+        if not ok:
+            self.reason = f"held ({cause}): {NEEDS_POSITION}: {why}"
+            return 0.0, 0.0
+        self.relocated({"id": pick.text, "S": pick.S}, by="map position", note=doubt)
+        self._manual = self._map_asked = None
+        return self._hold_tick(i, pre)
 
     def _relocate_hold(self, why):
         """Phase 2 (R3): a trip fault that left the position unknown holds `relocate` until I am at."""
@@ -1128,7 +1194,7 @@ class FollowJob:
             return False, f"I am at: {label!r} is not on this trip's route ({names})", None
         return True, "", target
 
-    def relocated(self, target, note=""):
+    def relocated(self, target, note="", by="I am at"):
         """The node moved the locator to target["S"]: the trip goes on from there. Nothing is served
         (a stop it stands at is met again, and its Start serves it); the spell starts again."""
         t = self.tape
@@ -1140,13 +1206,13 @@ class FollowJob:
         self._post_uturn_m = None
         self._edge_gone = self._end_gone = 0
         self._need_pos = ""
-        self._manual = self._new_spell()
+        self._manual = self._new_spell(target["S"])
         self._moved_by_hand = True
         if self.hold_cause != "estop":
             self.hold_cause = "manual"
         self._hold_note = f"relocated at {target['id']}" + (f" ({note})" if note else "")
         self.reason = f"held ({self.hold_cause}): at {target['id']}: AUTO, then Start continues the trip"
-        t.events.append(("info", f"I am at {target['id']}: S {target['S']:.2f} m"
+        t.events.append(("info", f"{by} {target['id']}: S {target['S']:.2f} m"
                                  + (f"; {note}" if note else "")))
 
     # -- the checks --------------------------------------------------------

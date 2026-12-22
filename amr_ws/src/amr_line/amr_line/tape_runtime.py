@@ -22,13 +22,14 @@ the same clock). Wheel travel is SIGNED forward travel, so a pivot adds about no
 import collections
 import math
 
+from amr_line import map_position as mp
 from amr_line import tape_graph as tg
 from amr_line import tape_graph_store as store
 from amr_line import tape_locator as tl
 from amr_line import tape_teach as tt
 from amr_line import trip_route
 
-READY, LOST_STATES = 2, (0, 3)       # LocalizationState: UNLOCALIZED 0, CHECKING 1, READY 2, LOST 3
+READY, LOST, LOST_STATES = 2, 3, (0, 3)       # LocalizationState: UNLOCALIZED 0, CHECKING 1, READY 2, LOST 3
 READINESS_STALE_S = 2.0
 STATION_CAPTURE_S = 3.0              # standstill AMCL poses averaged for a station
 MARK_POSE_MAX_AGE_S = 3.0            # a mark needs an AMCL pose this fresh (it updates on motion)
@@ -40,6 +41,8 @@ START_SIGMA_M = 0.03                 # locator sigma at HOME-N after At home
 RELOCATE_MAX_OFFSET_M = 1.0
 RELOCATE_MAX_HEADING_DEG = 45.0
 RELOCATE_WARN_JUMP_M = 5.0
+# Wheel counts out longer than this since the last AMCL pose: AMCL moves on them, so the pose may be old.
+POSE_BLIND_S = 1.0
 INFO, WARN = "info", "warn"
 
 
@@ -67,6 +70,11 @@ class TapeRuntime:
         self.travel = None
         self._poses = collections.deque(maxlen=200)    # (t, x, y, yaw) for station capture
         self._pose_travel = None                       # wheel travel when the last pose was taken
+        self._pose_sigma = None                        # its larger spread, m
+        self._pose_blind = False                       # the wheel counts were out too long since then
+        self._no_counts_since = None
+        self.ready_state = None                        # LocalizationState, as last reported
+        self._map_key = self._map_fix = None           # map_fix(): worked out once per pose
         self._odom = tl.OdomBuffer(span_s=5.0)         # wheel travel by time, for marks
         self._still_since = None
         self._forks = tg.ForkDetector()
@@ -123,7 +131,10 @@ class TapeRuntime:
         if nlcp is None:
             self._abort_forks()
         if travel is None:
+            self._no_counts_since = t if self._no_counts_since is None else self._no_counts_since
+            self._pose_blind |= t - self._no_counts_since > POSE_BLIND_S
             return
+        self._no_counts_since = None
         self.travel = travel
         self._odom.add(t, travel)
         self._still_since = (self._still_since or t) if still else None
@@ -185,6 +196,8 @@ class TapeRuntime:
         self._poses.append((stamp, x, y, yaw))
         then = self._odom.at(stamp)
         self._pose_travel = then if then is not None else self.travel
+        self._pose_sigma = math.sqrt(max(cov_xx, cov_yy, 0.0))
+        self._pose_blind = False
         if self.recorder is not None:
             self.recorder.pose(stamp, x, y)
         if self.loc is None:
@@ -195,7 +208,7 @@ class TapeRuntime:
         return self.loc.correct(t, stamp, x, y, var)
 
     def readiness(self, t, state, reason=""):
-        self.ready_t = t
+        self.ready_t, self.ready_state = t, state
         if state == READY:
             self._readiness(True, "")
         elif state in LOST_STATES:
@@ -298,13 +311,55 @@ class TapeRuntime:
         else:
             sigma, seed = self.p.sigma_junction_m, (x, y, h)
             note = f"not checked against AMCL ({pwhy or self.ready_why or 'not READY'}): sigma {sigma:g} m"
-        new = tl.TapeLocator(r, self.p, self.graph)
-        new.readiness(self.ready)
-        new.start(S, sigma, self.t or 0.0, self.travel)
-        self.loc, self._was_lost, self._was_out = new, "", ""
+        self._restart(S, sigma)
         level = WARN if abs(jump) > max(RELOCATE_WARN_JUMP_M, 3.0 * loc.sigma) else INFO
         self.events.append((level, f"I am at {label}: trip locator at S {S:.2f} m ({jump:+.2f} m), {note}"))
         return True, f"at {label}: {note}", seed
+
+    def map_fix(self, route_ident):
+        """Where the map has the AGV on the trip's route now (map_position.Fix). Moves nothing."""
+        def no(why):
+            return mp.Fix(why=why)
+        loc = self.loc
+        if loc is None or not loc.started or getattr(loc.route, "ident", None) != route_ident:
+            return no("the tape locator is not on this trip's route")
+        if self.ready_t is None or self.t is None or self.t - self.ready_t > READINESS_STALE_S:
+            return no("localization is not reporting")
+        if self.ready_state not in (READY, LOST):
+            return no("localization has no confirmed position")
+        pose, why = self._last_pose_here()
+        if pose is None:
+            return no(why)
+        if self._pose_blind:
+            return no("the wheel counts were out since the last map position: drive a little in MANUAL")
+        if self._pose_sigma is None or self._pose_sigma > mp.POSE_SIGMA_MAX_M:
+            return no("the map position is too uncertain: drive a little in MANUAL")
+        key = (route_ident, self._poses[-1], round(self.travel, 3), self.ready_state)
+        if key != self._map_key:
+            found = tuple(mp.places(loc.route, pose))
+            other = tuple(mp.other_tape(self.graph, loc.route, S, pose) for S, _d in found)
+            self._map_key = key
+            self._map_fix = mp.Fix(places=found, sure=self.ready_state == READY, other_m=other,
+                                   note="" if self.ready_state == READY else "localization reads LOST")
+        return self._map_fix
+
+    def map_take(self, S, route_ident, sigma):
+        """The trip locator restarts at S, a place map_fix() gave. AMCL is left alone. (ok, message)."""
+        loc = self.loc
+        if loc is None or self.travel is None or getattr(loc.route, "ident", None) != route_ident:
+            return False, "the tape locator is not on this trip's route"
+        jump = S - loc.S
+        self._restart(S, sigma)
+        self.events.append((WARN if abs(jump) > RELOCATE_WARN_JUMP_M else INFO,
+                            f"map position: trip locator at S {S:.2f} m ({jump:+.2f} m), sigma {sigma:g} m"))
+        return True, ""
+
+    def _restart(self, S, sigma):
+        """A fresh locator at S on the same route: the LOST latch and the wrong branch go with the old."""
+        new = tl.TapeLocator(self.loc.route, self.p, self.graph)
+        new.readiness(self.ready)
+        new.start(S, sigma, self.t or 0.0, self.travel)
+        self.loc, self._was_lost, self._was_out = new, "", ""
 
     def _home_offset(self):
         """S minus HOME's S on the locator's route (HOME is its start and its end)."""

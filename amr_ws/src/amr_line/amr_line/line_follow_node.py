@@ -405,6 +405,7 @@ class LineFollowNode(LeanNode):
 
         self.job.configure_site(tape_locator.Params.from_profile(vehicle_config), rt.compile_trip,
                                 zones_fn=rt.zones)
+        self.job.map_fix, self.job.map_take = rt.map_fix, rt.map_take      # a held trip's place (R5b)
         ok, msg = self.job.set_mission(rt.m)
         self.get_logger().info(f"position engine live: {msg}" if ok else f"position engine: {msg}")
 

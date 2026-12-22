@@ -349,6 +349,13 @@ class SiteRun(TapeRun):
             out.append({"id": label, "S": float(S), "kind": kind})
         return out
 
+    def attach_reached(self):
+        """Has the trip arrived at its attach stop once? From then on a trolley may be on."""
+        return any(e["kind"] == "stop" and e["role"] == "attach" for e in self.route.events[:self._next])
+
+    def zone_granted(self, z):
+        return bool(self.zc is not None and z["rid"] and self.zc.granted(z["rid"]))
+
     def reseat(self, S):
         """Carry on from S (I am at): what lies behind S is never acted on, what lies ahead is met as
         if driven up to it. Nothing is served: a stop the AGV stands at is met again (its measured stop
