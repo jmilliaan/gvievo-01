@@ -155,13 +155,15 @@ fi
 
 # Scanner links (unified plan WP-P10): the driver binds the profile's host_ip, so the port the
 # scanner is cabled to must carry it. Front: enp3s0 (alpha-setup.md 2.2). Rear: once fitted
-# (rear.source scanner), on whichever port the owner gives it. Warnings: a bench PC has no scanner.
-read -r lidar_host lidar_sensor rear_source rear_host <<<"$(python3 - "$REPO_ROOT" <<'PY'
+# (rear.source monitor or scanner), chained through the DIO module on enp2s0. Each scanner is pinged
+# once. Warnings: a bench PC has no scanner.
+read -r lidar_host lidar_sensor rear_source rear_host rear_sensor rear_check <<<"$(python3 - "$REPO_ROOT" <<'PY'
 import json, os, sys
 name = os.environ.get("AGV_PROFILE") or "agv-01"
 with open(os.path.join(sys.argv[1], "profiles", f"{name}.json")) as fh:
     p = json.load(fh)
-print(p["lidar"]["host_ip"], p["lidar"]["sensor_ip"], p["rear"]["source"], p["rear"]["host_ip"])
+print(p["lidar"]["host_ip"], p["lidar"]["sensor_ip"], p["rear"]["source"], p["rear"]["host_ip"],
+      p["rear"]["sensor_ip"], p["rear"].get("field_check", "off"))
 PY
 )"
 if command -v ip >/dev/null; then
@@ -170,6 +172,15 @@ if command -v ip >/dev/null; then
   if [[ "$rear_source" != none ]]; then
     ip -4 -o addr show 2>/dev/null | grep -qF " $rear_host/" || \
       echo "warning: no interface carries rear.host_ip $rear_host: the rear scanner sends to it" >&2
+  fi
+fi
+if command -v ping >/dev/null; then
+  ping -c1 -W1 -q "$lidar_sensor" >/dev/null 2>&1 || \
+    echo "warning: the front scanner does not answer at $lidar_sensor" >&2
+  if [[ "$rear_source" != none ]] && ! ping -c1 -W1 -q "$rear_sensor" >/dev/null 2>&1; then
+    effect=""
+    [[ "$rear_check" != stop ]] || effect="; without its data AUTO does not drive (rear.field_check stop)"
+    echo "warning: the rear lidar does not answer at $rear_sensor (through the DIO module)$effect" >&2
   fi
 fi
 

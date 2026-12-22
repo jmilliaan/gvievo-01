@@ -499,11 +499,11 @@ Machine calls from the station PC over MQTT (broker `192.168.2.250:1883`). A sub
 
 - **Turn on:** set `tape_loc.live: true` and `station.enabled: true` in the profile, `validate.sh`, restart the service. Needs paho-mqtt (`alpha-setup.md` 5.2) and `$AMR_STATE_DIR/station-mqtt.json`, mode 600. The first real departure is the named approval in the plan's P9.
 - **Turn off:** `station.enabled: false`, restart. Rear lidar hardware has its own setting (`rear.source`).
-- **With no rear lidar fitted and it on:** trolley state is unknown, so every order and every hand trip from HOME is refused. There is no bypass on the vehicle.
+- **Trolley state unknown:** without a calibrated rear lidar (`rear.source` `none`, or `monitor` as on both AGVs today) every order and every hand trip from HOME is refused, unless `station.no_trolley_run` is on: then a physical START at HOME confirms the trolleys are off (`manuals/home-start-confirm-plan.md`).
 - **At HOME under AUTO, treat the vehicle as about to move.** Set the selector to MANUAL before working on or around it.
 - **At home** needs the selector in MANUAL. After a restart or any wheel movement at HOME: MANUAL, At home, confirm the scans align, AUTO, 5 s. Press it looking at the vehicle: heading is not measured. On the panel: MANUAL, hold Start + Reset together 0.5 s (each button pressed fresh; once per hold). Never under AUTO, where Start alone is a departure.
 - **Clear in FAULT** is refused: press Reset on the panel.
-- **Released and Trolleys off** are refused: the rear lidar decides.
+- **Released and Trolleys off** are refused: the rear lidar decides, or with `station.no_trolley_run` the START at HOME.
 
 | `NOT_READY` reason | Means | Do |
 |---|---|---|
@@ -521,6 +521,31 @@ Machine calls from the station PC over MQTT (broker `192.168.2.250:1883`). A sub
 | `SETTLING`, `HOLDOFF` | 5 s after a change at the vehicle; 15 s after a cancelled warning | wait |
 
 **After an aborted call** (selector, Reset, tape loss, wrong branch): the station closes the call and does not retry. The AGV may be anywhere and may hold a trolley. MANUAL, bring it to HOME, take the trolley off, At home, AUTO. A Reset after an E-stop does **not** abort the trip (owner O-3, 2026-11-16): the trip is held as `estop` and goes on after release, Reset, Start. Any other Reset during a trip still aborts it.
+
+## Rear lidar (`rear.*`, both AGVs since 2026-12-22)
+
+A second nanoScan3, read over Ethernet through the DIO module's second port (`enp2s0`): lidar `192.168.1.11`, UDP to
+`192.168.1.10:6061`. **No performance level: it is software, not the safety stop, and does not protect people.** Its safety
+outputs are not wired to the FX3.
+
+- **What it does** (`rear.field_check: stop`): something in the rear field brings every AUTO drive to a stop within 0.40 m,
+  like front warning field 2, with the warning horn. When the field is clear the horn sounds 2 s longer, then the AGV goes
+  on by itself. Anything back in the field starts the 2 s again. MANUAL is never affected.
+- **No data from it stops AUTO too** (`REAR_DATA_LOST`). Check its power and cable, and the DIO module: the cable runs
+  through it. In MANUAL the AGV can still be driven.
+- **The fields** (`profiles/rear/rear_scan_fields.json`): *straight*, 0.7 m to each side of the lidar, and *turning*, a small
+  area right behind the AGV. The straight one is used only when the AGV drives **straight and at high speed**: the
+  AGV-to-trolley angle, calculated from the wheels, must be within 3 deg (about 10 m of straight driving after a start or a
+  10 s stop) **and** the speed at least 0.75 m/s (`rear.field_fast_mps`). It is left from 4 deg or below 0.70 m/s. At the
+  normal speed and at normal+ (0.65 m/s) only the turning field watches.
+- **What it does not see:** anything beside the AGV below 0.70 m/s, or further than 0.7 m to the side at any speed; the
+  gaps between trolleys; most of the area beside them.
+- **It does not go on although nothing is there:** a trolley wheel may stand in the field. MANUAL, drive clear, AUTO, Start.
+- **Parked in a crowded place AUTO will not start.** Drive into the open in MANUAL first.
+- **Settings:** `rear.field_check` `off`, `warn` (message and trip log only) or `stop`; then restart. `rear.source` stays
+  `monitor`: `scanner` lets the trolley detection into the trips, and that is not calibrated yet.
+- **After a trip:** `python3 tools/trip_report.py` shows how long and how often the fields were occupied.
+- **Look at it live:** `ros2 topic echo /amr/rear/field`. `validate.sh` warns when the lidar does not answer.
 
 ## 4. Fault recovery
 

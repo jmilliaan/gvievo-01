@@ -26,6 +26,8 @@ def test_the_recorder_is_snapshot_mode_mcap_under_its_own_node_name():
 def test_the_topics_are_the_low_rate_set_with_health_order_and_trolley():
     t = set(bb.TOPICS)
     assert {"/amr/events", "/amr/device_health", "/amr/line/order_state", "/amr/rear/trolley"} <= t
+    assert {"/output_paths", "/amr/rear/field", "/rear/output_paths"} <= t, "both scanners' stop evidence"
+    assert "/rear/scan" not in t
     assert {"/wheel_states_ui", "/amr/line_track_ui", "/amr/panel_state_ui", "/amr/mode_state"} <= t
     assert not t & {"/scan", "/map", "/amr/line_track", "/wheel_states", "/cmd_wheel_vel", "/tf"}
     assert len(bb.TOPICS) == len(t)

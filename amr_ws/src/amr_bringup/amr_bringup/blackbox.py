@@ -46,6 +46,7 @@ TOPICS = (
     "/amr/line/order_state",  # the station call's order (WP-P6 delta 2026-11-16)
     "/amr/rear/trolley",
     "/amr/rear/field",  # the software rear fields (rear.field_check)
+    "/rear/output_paths",  # the rear lidar's own fields and monitoring case
     "/output_paths",  # ~17 Hz, a few bytes: the field stop evidence
     "/diagnostics",
 )

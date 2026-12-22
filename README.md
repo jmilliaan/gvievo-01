@@ -23,6 +23,11 @@ on port 5001, and one *mode layer* at a time.
 > liveness is read from `/amr/localization_state`. The protective-field
 > outputs reach the drives through the FX3 in hardware, and the software only
 > *reads* them (`/output_paths`) to explain a stop.
+>
+> **The rear nanoScan3 is not part of the safety chain** (2026-12-22). It is read over
+> Ethernet only, and the software stops AUTO on it like a warning field
+> (`amr_ws/RUNBOOK.md`, "Rear lidar"). It has no performance level and never counts as
+> protection of people.
 
 | | |
 |---|---|

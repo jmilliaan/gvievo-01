@@ -186,3 +186,14 @@ def test_a_field_occupied_only_before_auto_adds_no_wait():
     r.run(1.0, r.rear(True), auto=False)
     r.run(0.1, r.rear(), auto=False)
     assert r.run(0.3, r.rear()) > 0.0
+
+
+def test_stepping_back_into_the_field_that_stopped_it_during_the_horn_counts():
+    """The turning field is active by now and does not see it: the memory must last through the wait."""
+    r = cruising()
+    r.run(3.0, r.rear(True, field=STRAIGHT, busy=(STRAIGHT,)))
+    r.run(1.0, r.rear(False, field=TURNING))
+    r.x = 0.0
+    assert r.run(5.0, r.rear(False, field=TURNING, busy=(STRAIGHT,))) == 0.0 and r.x == 0.0
+    assert r.run(1.9, r.rear(False, field=TURNING)) == 0.0 and horn(r)
+    assert r.run(0.3, r.rear(False, field=TURNING)) > 0.0
