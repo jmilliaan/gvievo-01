@@ -372,6 +372,11 @@ rear.*  (manuals/station-call-plan.md section 11)
       stale_s             no scan this long = UNKNOWN. At most freshness.field_s
       max_invalid_ratio   more than this share of the zone's beams invalid = UNKNOWN
       laser_*             the rear scanner's pose in base_link (MEASURE at P8)
+      field_check         the study fields (profiles/rear, amr_base.rear_fields) in AUTO on the LINE
+                          layer: off, warn (alarm and trip log only) or stop (hold `rear_field`, goes on by
+                          itself after the horn once clear). A software check with no PL, never
+                          personnel protection. Optional, off when absent
+      field_min_beams, field_min_scans  neighbouring beams inside, for this many scans = occupied
       sensor_ip, host_ip, port  the rear driver's addresses (scanner_config.scanner_driver_params,
                           WP-P10). PLACEHOLDERS until the rear is fitted: the owner picks them
                           with the switch or NIC it needs. port is never lidar.port, and the
@@ -711,6 +716,10 @@ _SCHEMA = {
         "laser_y_m":          ("REAR_LASER_Y_M", float),
         "laser_z_m":          ("REAR_LASER_Z_M", float),
         "laser_yaw_rad":      ("REAR_LASER_YAW_RAD", float),
+        # The study fields read from Ethernet data (2026-12-22). Optional, see _OPTIONAL_KEYS.
+        "field_check":        ("REAR_FIELD_CHECK", str),
+        "field_min_beams":    ("REAR_FIELD_MIN_BEAMS", int),
+        "field_min_scans":    ("REAR_FIELD_MIN_SCANS", int),
     },
     "imu": {
         "enabled":        ("IMU_ENABLED", bool),
@@ -765,7 +774,8 @@ _OPTIONAL_KEYS = {"station": {"no_trolley_run": False, "zone_set_id": "SITE103-T
                              "zone_front_m": 0.6, "zone_tail_m": 4.8, "zone_lead_m": 10.0},
                  "imu": {"max_bias_deg_s": 0.3},
                  "mls": {"reset_at_start": False},
-                 "tape_loc": {"site_groups": [], "home_fork_anchor": False}}
+                 "tape_loc": {"site_groups": [], "home_fork_anchor": False},
+                 "rear": {"field_check": "off", "field_min_beams": 4, "field_min_scans": 2}}
 _TOP_LEVEL_SCALARS = {"profile_name": ("PROFILE_NAME", str), "tracked": ("TRACKED", bool)}
 _NULLABLE_TOP_LEVEL = {"tracked"}
 
@@ -1464,6 +1474,13 @@ def _check_rear(g, check):
     placeholders until the calibration at P8."""
     check(g("REAR_SOURCE") in ("none", "monitor", "scanner"),
           f"rear.source must be none, monitor or scanner, got {g('REAR_SOURCE')!r}")
+    check(g("REAR_FIELD_CHECK") in ("off", "warn", "stop"),
+          f"rear.field_check must be off, warn or stop, got {g('REAR_FIELD_CHECK')!r}")
+    check(g("REAR_FIELD_CHECK") == "off" or g("REAR_SOURCE") != "none",
+          "rear.field_check needs the rear lidar: rear.source monitor or scanner")
+    # A 70 mm leg is 8 beams wide at 3 m, and a scan comes every 59 ms.
+    check(1 <= g("REAR_FIELD_MIN_BEAMS") <= 8, "rear.field_min_beams must be in 1..8")
+    check(1 <= g("REAR_FIELD_MIN_SCANS") <= 5, "rear.field_min_scans must be in 1..5")
     check(0 <= g("REAR_FIELD_OUTPUT_INDEX") <= 7, "rear.field_output_index must be in 0..7")
     check(g("REAR_NO_TROLLEY_CASE") == -1 or g("REAR_NO_TROLLEY_CASE") > 0,
           "rear.no_trolley_case must be -1 (not set) or above 0: the driver reports 0 for no case data")

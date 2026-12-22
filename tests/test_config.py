@@ -383,6 +383,12 @@ def test_config_profile():
     # The rear lidar (station call plan P4): values are placeholders until calibration at P8.
     refuses("an unknown rear source is refused",
             lambda d: d["rear"].update(source="lidar"), "rear.source")
+    refuses("an unknown rear.field_check is refused",
+            lambda d: d["rear"].update(source="monitor", field_check="slow"), "rear.field_check")
+    refuses("a rear field check without the rear lidar is refused",
+            lambda d: d["rear"].update(source="none", field_check="warn"), "rear.field_check")
+    refuses("a rear field_min_beams wider than a leg at 3 m is refused",
+            lambda d: d["rear"].update(field_min_beams=9), "rear.field_min_beams")
     refuses("a no-trolley case of 0, the driver's value for no case data, is refused",
             lambda d: d["rear"].update(no_trolley_case=0), "rear.no_trolley_case")
     refuses("absent_points not below present_points is refused",

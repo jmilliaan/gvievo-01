@@ -213,6 +213,10 @@ def standing(state: dict[str, Any]) -> list[dict]:
     if line and line.get("code"):
         add(line["code"], line.get("message", ""))
 
+    rear_field = state.get("rear_field")
+    if rear_field and rear_field.get("occupied") and line and line.get("state_name") == "RUNNING":
+        add("REAR_FIELD_OCCUPIED", rear_field.get("detail") or "the rear lidar's field is occupied")
+
     # The scanner is the one failure nothing else reports: its driver is an optional
     # launch member, so an unplugged sensor kills mapping, navigation and localisation
     # while the supervisor still says IDLE and the drives still jog (vehicle, 2026-09-22 -
@@ -626,6 +630,9 @@ def trip_view(state: dict[str, Any], rows: list[dict], tile: dict, start_hold_s:
         return view("field", TILE_WARN, "ADA HALANGAN", f"Menuju {' + '.join(names)}" if names else "",
                     "Jauhkan orang atau barang dari jalur AGV.", note="AGV akan jalan sendiri.",
                     uturn="" if stopped else turn, caution=bool(turn) and not stopped)
+    if name == "HOLD" and cause == "rear_field":
+        return view("field", TILE_WARN, "ADA HALANGAN", title="Jauhkan orang atau barang dari samping dan belakang AGV.",
+                    note="AGV akan jalan sendiri.")
     if name == "HOLD" and cause == "traffic":
         return view("traffic", TILE_WARN, ["MENUNGGU", "AGV LAIN"], title="Jangan tekan apa pun.",
                     note="AGV akan jalan sendiri.")

@@ -186,7 +186,8 @@ def test_the_trolley_state_never_selects_a_case():
             and isinstance(c.func, ast.Attribute)
             and c.func.attr == "create_publisher"
         ]
-        assert set(publishers) <= {"scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE]", "'/amr/events'"}, name
+        assert set(publishers) <= {"scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE]", "'/amr/events'",
+                                   "'/amr/rear/field'"}, name
     from agv_core import scanner_config
 
     assert set(scanner_config.REAR_TOPICS.values()) == {"/amr/rear/trolley", "/amr/rear/trolley_monitor"}

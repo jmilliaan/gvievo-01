@@ -112,6 +112,18 @@ _WIRE = (
 )
 
 
+REAR_FIELD_FRESH_S = 0.2  # /amr/rear/field comes every 50 ms
+REAR_EVENT_S = 5.0  # at most one REAR_FIELD_OCCUPIED event in this time; the trip log has them all
+
+
+def _side(bearing_deg: float) -> str:
+    """An AGV-frame bearing (90 left, +/-180 back, -90 right) in words."""
+    if abs(bearing_deg) > 150.0:
+        return "behind"
+    side = "left" if bearing_deg > 0.0 else "right"
+    return f"behind {side}" if abs(bearing_deg) > 110.0 else side
+
+
 class LineFollowNode(LeanNode):
     def __init__(self) -> None:
         # WP-C11: nobody sets params live
@@ -227,6 +239,11 @@ class LineFollowNode(LeanNode):
         self._tl_power = None   # ...as last written to it
         self._field_clear: bool | None = None  # last /output_paths verdict
         self._field_t: float | None = None     # ...and when it arrived (monotonic)
+        # The rear lidar's software fields (rear.field_check, 2026-12-22): off, warn or stop.
+        self._rf_check = vehicle_config.REAR_FIELD_CHECK
+        self._rf, self._rf_t = None, None
+        self._rf_logged = self._rf_warned = None
+        self._rf_event_t = -math.inf
         self._t_last = time.monotonic()
         self._published_zero = True
         # MLS markers (mls-marker-plan 6): the same snapshot shape, rebuilt from /amr/line_marker.
@@ -271,6 +288,11 @@ class LineFollowNode(LeanNode):
                 "field stays UNKNOWN and this layer will not start. Install the "
                 "scanner driver, or launch with field_source:=assume_clear in a sim."
             )
+
+        if self._rf_check != "off":
+            from amr_interfaces.msg import RearField  # noqa: PLC0415 - only a build with it is asked
+
+            self.create_subscription(RearField, "/amr/rear/field", self._on_rear_field, RELIABLE_1)
 
         self._pub_cmd = self.create_publisher(Twist, "/amr/line_cmd", RELIABLE_1)
         self._pub_state = self.create_publisher(LineState, "/amr/line_state", LATCHED)
@@ -884,6 +906,52 @@ class LineFollowNode(LeanNode):
         self._field_clear = clear
         self._field_t = time.monotonic()
 
+    def _on_rear_field(self, m) -> None:
+        self._rf, self._rf_t = m, time.monotonic()
+
+    def _rear_field(self, now: float) -> tuple[bool, str]:
+        """(clear, why not). Missing data is never clear."""
+        m = self._rf
+        if m is None or now - self._rf_t > REAR_FIELD_FRESH_S:
+            return False, "no rear field data"
+        if not m.data_ok:
+            return False, f"rear lidar: {m.detail}"
+        if not m.occupied:
+            return True, ""
+        where = "" if math.isnan(m.nearest_m) else f" at {m.nearest_m:.2f} m, {_side(m.bearing_deg)}"
+        return False, f"rear {'straight' if m.field == m.STRAIGHT else 'turning'} field occupied{where}"
+
+    def _rear_field_tick(self, now: float) -> None:
+        """Warn and log on a running trip (rear.field_check warn or stop). No say in the motion."""
+        if self._rf_check == "off":
+            return
+        clear, why = self._rear_field(now)
+        if self.triplog.active:
+            self._trip_log_safe(self._trip_log_rear, now, clear, why)
+        else:
+            self._rf_logged = None
+        running = self.job.state == lj.RUNNING
+        warn = running and not clear
+        if warn and not self._rf_warned and self._rf_check == "warn" and now - self._rf_event_t >= REAR_EVENT_S:
+            self._rf_event_t = now
+            self._event("REAR_FIELD_OCCUPIED", why)
+        self._rf_warned = warn
+
+    def _trip_log_rear(self, now, clear, why) -> None:
+        """A `rear` row at each change of verdict, field or data state."""
+        m = self._rf
+        key = (clear, m is not None and m.data_ok, None if m is None else m.field)
+        if key == self._rf_logged:
+            return
+        self._rf_logged = key
+        self.triplog.add("rear", t=round(now, 3), job=lj.STATE_NAMES[self.job.state], clear=clear, why=why,
+                         field=None if m is None else int(m.field), data_ok=bool(m is not None and m.data_ok),
+                         hitch=None if m is None else round(m.hitch_max_deg, 1),
+                         beams=None if m is None else int(m.beams),
+                         near=None if m is None else trip_log.finite(m.nearest_m),
+                         bearing=None if m is None else trip_log.finite(m.bearing_deg),
+                         travel=round(self.job.followed_m, 2))
+
     def _field(self, now: float) -> bool | None:
         """clear / violated / None (unknown: no sample, or the stream stalled)."""
         if self.field_source == "assume_clear":
@@ -911,6 +979,7 @@ class LineFollowNode(LeanNode):
         counts, per_rev, still = self._wheel_inputs(now)
         yaw, curve_yaw, v_meas, scale = self._motion_inputs(now)
         rear = self._rear(now) if self.job.calling else ("unknown", None)
+        rf_ok, rf_why = self._rear_field(now) if self._rf_check == "stop" else (None, "")
         return lj.Inputs(
             now=now,
             dt=dt,
@@ -952,6 +1021,12 @@ class LineFollowNode(LeanNode):
             loc=self.tapeloc.loc_state() if getattr(self, "tapeloc", None) is not None else None,
             trolley=rear[0],
             rear_clear=rear[1],
+            rear_field_ok=rf_ok,
+            rear_field_why=rf_why,
+            rear_field=None if self._rf is None else int(self._rf.field),
+            rear_field_busy=() if self._rf is None else tuple(
+                f for f, busy in ((self._rf.STRAIGHT, self._rf.straight_occupied),
+                                  (self._rf.TURNING, self._rf.turning_occupied)) if busy),
             loc_ready=bool(getattr(self, "tapeloc", None) is not None and self.tapeloc.ready),
             # E5: the panel's emergency on a fresh, valid image; None = it cannot say (the torque
             # guess stands): also for a PanelState built before the field, and while the E-stop
@@ -1045,6 +1120,7 @@ class LineFollowNode(LeanNode):
         if engine_events or marker_events:
             self._publish_state()
         self._flight_tick(now, before, left, right, engine_events + marker_events)
+        self._rear_field_tick(now)
         self._trip_log_tick(now, before, left, right)
         if self.job.refused:
             self._event("LINE_MISSION", f"Start refused: {self.job.refused}", Event.WARN)

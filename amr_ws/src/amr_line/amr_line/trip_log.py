@@ -195,6 +195,27 @@ def amcl_by_leg(rows):
     return out
 
 
+def rear_lines(rows):
+    """The rear fields on this trip (rear.field_check): how long and how often occupied while RUNNING."""
+    rear = [r for r in rows if r.get("k") == "rear"]
+    if not rear:
+        return []
+    running = [r["t"] for r in rows if r.get("k") == "tick" and r.get("job") == "RUNNING"]
+    end = running[-1] if running else rear[-1]["t"]
+    spans = []
+    for r, nxt in zip(rear, [x["t"] for x in rear[1:]] + [end]):
+        secs = sum(r["t"] <= t < nxt for t in running) * 0.02
+        spans.append((r, secs))
+    total = len(running) * 0.02
+    busy = [(r, s) for r, s in spans if not r["clear"] and s > 0]
+    straight = sum(s for r, s in spans if r.get("field") == 1)
+    lines = ["", f"rear fields: occupied {sum(s for _, s in busy):.1f} s of {total:.0f} s running, "
+                 f"{len(busy)} times; straight field {straight:.0f} s"]
+    lines += [f"  {s:6.1f} s  at {r.get('travel', 0):.1f} m  {r['why']}"
+              for r, s in sorted(busy, key=lambda x: -x[1])[:10]]
+    return lines
+
+
 def report(rows):
     """The run on a page: result, stops, forks, where AMCL disagreed, what went wrong."""
     head = next((r for r in rows if r.get("k") == "head"), {})
@@ -232,6 +253,7 @@ def report(rows):
             whys[why] = whys.get(why, 0) + 1
         lines += ["", f"inside speed zones ({len(zoned) * 0.02:.0f} s running):"]
         lines += [f"  {n * 0.02:6.1f} s  {why[:90]}" for why, n in sorted(whys.items(), key=lambda x: -x[1])]
+    lines += rear_lines(rows)
     lines += drives_lines(drives_summary(rows))
     power = power_summary(rows)
     if power:

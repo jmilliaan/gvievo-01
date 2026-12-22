@@ -231,6 +231,7 @@
   },
   "rear": {
     "source": "monitor",
+    "field_check": "warn",
     "sensor_ip": "192.168.1.11",
     "host_ip": "192.168.1.10",
     "port": 6061,
@@ -246,9 +247,9 @@
     "absent_s": 1.0,
     "stale_s": 0.3,
     "max_invalid_ratio": 0.5,
-    "laser_x_m": -0.4,
+    "laser_x_m": -0.3229,
     "laser_y_m": 0.0,
-    "laser_z_m": 0.02,
+    "laser_z_m": 0.019,
     "laser_yaw_rad": 3.14159
   },
   "imu": {

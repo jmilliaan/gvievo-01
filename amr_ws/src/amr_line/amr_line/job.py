@@ -67,6 +67,11 @@ for a physical Start once its cause is gone, then the pre-move warning.
   position    a trip (the position engine, amr_line.site_run): no locator on this trip's route,
               or a mid-line U-turn too uncertain to pivot without the operator's look. Held BEFORE
               the point; a physical Start goes on (tracked plan 4, 2026-11-06)
+  rear_field  rear.field_check "stop": the rear lidar's software field is occupied or its data is missing.
+              Goes on by itself once clear for auto_resume_clear_s, through the pre-move warning (owner
+              2026-12-22): the field that caused the stop and the active one, which can change while it
+              stands. In standby meanwhile. An E-stop makes it `estop`, which waits for Start. A trolley
+              wheel resting in the field never clears: the way on is MANUAL, then Start
   payload     a trip at its U-turn with a release not recorded: no pivot with a trolley
               attached. The "Released" confirmation on Run → Calls, then a physical Start
   trolley     station calling on: a trip about to pivot with the rear lidar reading a trolley, or
@@ -141,12 +146,14 @@ _PARK_CAUSES = ("field",)
 # into a `field` hold, which restores HIGH; otherwise its resume departs NORMAL (E5, 2026-11-16).
 _PARKS_HIGH = _PARK_CAUSES + ("estop", "chain")
 FIELD_RACE_S = 0.5
+# A rear_field hold blocked this long tells the operator to look and names MANUAL as the way on.
+REAR_STUCK_S = 30.0
 # A drive_fault hold taken from a link STANDBY becomes the safety cause when a drive shows Switch on
 # disabled within this (the statusword can land one DriveStatus after the link flip, 2026-12-03).
 DRIVE_STO_RACE_S = 0.5
 # Holds an emergency relabels `estop` (E5): the ones on the safety chain's terms, the field's above
 # all (it would resume by itself). The others keep their story and wait for Start anyway.
-_EMERGENCY_RELABELS = ("field", "chain", "panel", "authority")
+_EMERGENCY_RELABELS = ("field", "chain", "panel", "authority", "rear_field")
 _SAFETY_CAUSES = (*hold_policy.SAFETY_CAUSES, "chain")
 _HOLD_TEXT = {"authority": "authority lost: {why}",
               "chain": "safety stop (safety circuit, not the E-stop): {why}",
@@ -197,7 +204,8 @@ def auto_resume_estop_refusal(value) -> str:
 # Holds a drive-link FAULT relabels (WP-A4): their own story stops mattering once the drives
 # need a power cycle. Station, marker, position and payload holds keep theirs: a Start
 # from them meets the fault in the pre-move check anyway.
-_DRIVE_FAULT_OVERRIDES = ("field", "estop", "chain", "panel", "drives", "track", "rate", "sensor", "prereq")
+_DRIVE_FAULT_OVERRIDES = ("field", "estop", "chain", "panel", "drives", "track", "rate", "sensor", "prereq",
+                          "rear_field")
 # Kink pivot (see _kink_begin): ticks without tape before a corner is called (a one-tick
 # flicker at the sensor's edge is not one), and the least angle worth searching after a
 # hold took the rest of kink_max_deg.
@@ -285,6 +293,11 @@ class Inputs:
     trolley: str = "unknown"          # "absent" | "present" | "unknown"; the node maps stale to unknown
     rear_clear: bool | None = None    # None = unknown, as field_clear
     loc_ready: bool = False           # TapeRuntime.ready; read for orders only
+    # rear.field_check "stop" only: False = occupied or no data. None = the check does not act.
+    rear_field_ok: bool | None = None
+    rear_field_why: str = ""
+    rear_field: int | None = None     # the active field (RearField.field)
+    rear_field_busy: tuple = ()       # every field that is occupied, active or not
     # The panel's emergency (PanelState.emergency, emergency-suite plan Part B E5): 0 NORMAL, 1..4 not
     # (amr_base/emergency.py). None = the panel cannot say (no fresh image, or valid=False): the stop
     # is then classified from torque as before. Defaulted so callers that predate it are unchanged.
@@ -326,6 +339,7 @@ class FollowJob:
         self._site_cfg = None       # {"params", "compile"}: locator limits, trip -> TripRoute
         self.site = None            # the parsed site mission while it is the job
         self.calls = None           # trip.CallQueue
+        self._rear_stop, self._rear_since = None, 0.0  # the field behind a rear_field hold, and since when
         self.payload = None         # trip.Payload: "trolleys off at HOME", survives trips
         self.trip = None            # the trip being driven
         self.trip_route = None
@@ -849,6 +863,8 @@ class FollowJob:
             pre = self._start_lock_text(self._start_interlock(i))
         if i.field_clear is False or (self.calling and kind == "start" and i.rear_clear is False):
             return self._premove_cancel(pre)
+        if pm["back"][1] == "rear_field" and self._rear_blocked(i):
+            return self._premove_cancel(self._rear_blocked(i))   # occupied again during its own warning
         if self._prereq_held(i.now, pre):
             return self._premove_cancel(pre)
         waited = i.now - pm["since"]
@@ -1537,6 +1553,10 @@ class FollowJob:
             if not i.drives_fresh:
                 self._hold("drives", "wheel feedback stopped while running")
                 return 0.0, 0.0
+            if i.rear_field_ok is False:
+                self._hold("rear_field", i.rear_field_why)
+                self._rear_stop, self._rear_since = i.rear_field, i.now
+                return 0.0, 0.0
 
         if self.state == HOLD:
             if hasattr(self.tape, "locate"):
@@ -1603,6 +1623,8 @@ class FollowJob:
 
         if self.hold_cause == "traffic":
             return self._traffic_tick(i)
+        if self.hold_cause == "rear_field":
+            return self._rear_field_tick(i)
 
         if self.hold_cause == "station":
             # Parked in standby a field trip stops nothing. It does not cost the parked
@@ -1665,6 +1687,32 @@ class FollowJob:
         self.state, self.hold_cause = HOLD, "traffic"
         self.reason = f"held (traffic): {self.tape.zone_why(z)}"
         self.f.hard_stop()
+        return 0.0, 0.0
+
+    def _rear_blocked(self, i: Inputs):
+        """Why a rear_field hold may not go on, or "". The field that caused the stop counts although another
+        is active by now: the turning field does not see who stands in the straight one's side lobe."""
+        if i.rear_field_ok is False:
+            return i.rear_field_why
+        return "the rear field that stopped it is still occupied" if self._rear_stop in i.rear_field_busy else ""
+
+    def _rear_field_tick(self, i: Inputs):
+        """HOLD rear_field: clear for auto_resume_clear_s, then the warning and on, with no Start (owner,
+        2026-12-22)."""
+        blocked = self._rear_blocked(i)
+        why = blocked or self._prerequisite(i, torque=False) or self._source_check(i)
+        if why:
+            self._auto_since = None
+            if blocked and i.now - self._rear_since >= REAR_STUCK_S:
+                why += "; look beside and behind the AGV. If a trolley wheel is in the way, drive on in MANUAL"
+            self.reason = f"held (rear_field): {why}"
+            return 0.0, 0.0
+        if self._auto_since is None:
+            self._auto_since = i.now
+        if i.now - self._auto_since >= self.auto_resume_clear_s:
+            self._auto_since = None
+            return self._begin_premove(i, "resume")
+        self.reason = "held (rear_field): clear, resuming shortly"
         return 0.0, 0.0
 
     def _traffic_tick(self, i: Inputs):
