@@ -28,10 +28,10 @@ def hold_text(cause: str, why: str, extra: dict[str, str] | None = None) -> str:
 # auto_resume_estop. Every other hold - a device dropout, a slow or missing tape reading, a
 # controller abort, a panel link loss - waits for a fresh physical Start, because the
 # operator must look before the vehicle moves again.
-# Two line holds go on by themselves too, but in standby and through the pre-move warning, so they are not
-# here: `traffic` (owner 2026-11-24) and `rear_field` (owner 2026-12-22). See WARNED_AUTO_CAUSES.
+# The `traffic` hold (owner 2026-11-24) goes on by itself too, but in standby and through the pre-move
+# warning, so it is not here: WARNED_AUTO_CAUSES.
 AUTO_CAUSES = ("field",)
-WARNED_AUTO_CAUSES = ("traffic", "rear_field")
+WARNED_AUTO_CAUSES = ("traffic",)
 # Holds on the safety chain's terms: the drives lost torque (STO) for a reason outside this
 # software. Wheel feedback may be missing while one stands, and a later torque loss does not
 # re-classify it. "panel": the I/O island reported its image invalid just before the torque
@@ -57,7 +57,6 @@ CAUSE_DEVICE = {
     "markers": "mls",
     "controller": "nav2",
     "trolley": "rear_scanner",
-    "rear_field": "rear_scanner",
     "off_tape": "mls",
 }
 

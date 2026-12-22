@@ -67,6 +67,11 @@ class TrolleyDetect:
         self._geom_key = None
         self._zone: list[tuple[int, float, float]] = []
 
+    @property
+    def never(self) -> bool:
+        """No usable scan since the start."""
+        return self._t is None
+
     def _fail(self, why: str) -> None:
         self.state, self.detail = UNKNOWN, why
         self._raw = None

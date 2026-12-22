@@ -213,9 +213,16 @@ def standing(state: dict[str, Any]) -> list[dict]:
     if line and line.get("code"):
         add(line["code"], line.get("message", ""))
 
-    rear_field = state.get("rear_field")
-    if rear_field and rear_field.get("occupied") and line and line.get("state_name") == "RUNNING":
-        add("REAR_FIELD_OCCUPIED", rear_field.get("detail") or "the rear lidar's field is occupied")
+    # The rear lidar's software fields (rear.field_check): stop = cmd_mux says so (level 3), else warn.
+    rear_field, mux = state.get("rear_field"), state.get("mux") or {}
+    lost = not (rear_field and rear_field.get("data_ok"))
+    if mux.get("source") in ("line", "follow", "rotate") and mux.get("warning_level") == 3:
+        add("REAR_DATA_LOST" if lost else "REAR_FIELD_STOP", mux.get("reason", ""))
+    elif rear_field and state.get("rear_check") == "warn" and line and line.get("state_name") == "RUNNING":
+        if lost:
+            add("REAR_SCANNER_SILENT", rear_field.get("detail", ""))
+        elif rear_field.get("occupied"):
+            add("REAR_FIELD_OCCUPIED", "the rear lidar's field is occupied")
 
     # The scanner is the one failure nothing else reports: its driver is an optional
     # launch member, so an unplugged sensor kills mapping, navigation and localisation
@@ -630,9 +637,6 @@ def trip_view(state: dict[str, Any], rows: list[dict], tile: dict, start_hold_s:
         return view("field", TILE_WARN, "ADA HALANGAN", f"Menuju {' + '.join(names)}" if names else "",
                     "Jauhkan orang atau barang dari jalur AGV.", note="AGV akan jalan sendiri.",
                     uturn="" if stopped else turn, caution=bool(turn) and not stopped)
-    if name == "HOLD" and cause == "rear_field":
-        return view("field", TILE_WARN, "ADA HALANGAN", title="Jauhkan orang atau barang dari samping dan belakang AGV.",
-                    note="AGV akan jalan sendiri.")
     if name == "HOLD" and cause == "traffic":
         return view("traffic", TILE_WARN, ["MENUNGGU", "AGV LAIN"], title="Jangan tekan apa pun.",
                     note="AGV akan jalan sendiri.")

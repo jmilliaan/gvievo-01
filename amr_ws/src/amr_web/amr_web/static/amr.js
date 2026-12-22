@@ -119,6 +119,7 @@ function rail(st) {
   if (!mx) tile('tel-field', '–', 'no mux state', 'bad');
   else if (!mx.field_fresh) tile('tel-field', 'NO DATA', 'auto held at zero', 'bad', mxStale);
   else if (!mx.protective_clear) tile('tel-field', 'PROTECT', 'protective field: auto stopped', 'bad', mxStale);
+  else if (mx.warning_level === 3) tile('tel-field', 'REAR', 'rear lidar: auto stopped', 'warn', mxStale);
   else if (mx.warning_active) tile('tel-field', `WARNING ${mx.warning_level || ''}`.trim(), (mx.speed_scale < 0.01 ? 'auto stopped' : `auto speed x${num(mx.speed_scale, 2)}`), 'warn', mxStale);
   else tile('tel-field', 'CLEAR', 'fields clear', '', mxStale);
   tile('tel-wheels', mx ? `${num(mx.left_mps, 2)} / ${num(mx.right_mps, 2)}` : '–', 'm/s · L / R', '', mxStale);

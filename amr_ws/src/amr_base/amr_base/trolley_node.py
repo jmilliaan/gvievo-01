@@ -31,6 +31,8 @@ try:
 except ImportError:  # pragma: no cover - present on the vehicle
     OutputPaths = None
 
+START_GRACE_S = 10.0  # the driver needs about 2 s to connect
+
 
 class TrolleyNode(LeanNode):
     def __init__(self) -> None:
@@ -52,7 +54,7 @@ class TrolleyNode(LeanNode):
         self._pub = self.create_publisher(
             TrolleyState, scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE], RELIABLE_1)
         self._pub_event = self.create_publisher(Event, "/amr/events", 50)
-        # The study fields (rear.field_check, 2026-12-22): only reported here. line_follow_node decides.
+        # The study fields (rear.field_check, 2026-12-22): only reported here. cmd_mux stops AUTO on them.
         self.fields = None
         if vehicle_config.REAR_FIELD_CHECK != "off":
             self.fields = rear_fields.RearFields(
@@ -84,7 +86,7 @@ class TrolleyNode(LeanNode):
 
     def _on_odom(self, m: Odometry) -> None:
         s = m.header.stamp
-        self.fields.hitch.odom(s.sec + s.nanosec * 1e-9, m.twist.twist.linear.x, m.twist.twist.angular.z)
+        self.fields.odom(time.monotonic(), s.sec + s.nanosec * 1e-9, m.twist.twist.linear.x, m.twist.twist.angular.z)
 
     def _field_tick(self) -> None:
         f = self.fields
@@ -117,6 +119,8 @@ class TrolleyNode(LeanNode):
         m.detail = self.detect.detail
         self._pub.publish(m)
         silent = state == td.UNKNOWN and bool(self.detect.detail)
+        if self.detect.never and now - self._health_t0 < START_GRACE_S:
+            silent = False  # the driver is still connecting: not an event at every start
         if silent != self._silent:
             self._silent = silent
             if silent:

@@ -628,6 +628,52 @@ def field_limit(
     return sel, warning_target(view, fp, slow_exempt)
 
 
+@dataclass(frozen=True)
+class Rear:
+    """One /amr/rear/field sample as received (amr_base.rear_fields)."""
+
+    t_recv: float
+    data_ok: bool
+    occupied: bool  # the active field
+    field: int  # which one is active
+    busy: tuple[int, ...] = ()  # every occupied field, active or not
+    text: str = ""  # what it saw, or why there is no data
+
+
+class RearStop:
+    """The rear lidar's stop for AUTO (rear.field_check stop; owner, 2026-12-22): a deceleration stop like
+    front warning 2, through the same SpeedRamp, and off again by itself. Software on Ethernet data, no PL.
+
+    No, stale or bad data stops too. The field that caused a stop must clear as well as the active one: the
+    active one can change while the vehicle stands, and the turning field does not see who stands beside it.
+    The selector in MANUAL drops that memory: a person has taken over (the way out of a trolley wheel
+    resting in the field)."""
+
+    FRESH_S = 0.2  # /amr/rear/field comes every 50 ms
+
+    def __init__(self) -> None:
+        self._latch: int | None = None
+        self.lost = False
+
+    def tick(self, now: float, rear: Rear | None, auto: bool, hand: bool) -> str:
+        """Why AUTO must stop, or "". auto: an AUTO source drives. hand: the selector is in MANUAL."""
+        if hand:
+            self._latch = None
+        fresh = rear is not None and _fresh(rear.t_recv, now, self.FRESH_S)
+        self.lost = not fresh or not rear.data_ok
+        if self.lost:
+            why = f"no rear lidar data ({rear.text if fresh and rear.text else 'nothing received'})"
+        elif rear.occupied:
+            why = rear.text or "rear field occupied"
+        elif self._latch in rear.busy:
+            why = "the rear field that stopped it is still occupied"
+        else:
+            why, self._latch = "", None
+        if why and auto and self._latch is None and rear is not None:
+            self._latch = rear.field
+        return why
+
+
 def nav_topic(base: str, generation: int) -> str:
     """Generation-private Nav2 output topic (unified plan §4.3 item 4).
 

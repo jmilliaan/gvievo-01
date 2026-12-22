@@ -24,4 +24,5 @@ bool field_fresh            # a fresh /output_paths sample (or the sim's assume_
 bool protective_clear       # protective field clear; AUTO is zeroed while it is not
 bool warning_active         # warning field occupied; AUTO is scaled by speed_scale
 float32 speed_scale         # applied AUTO factor: 1.0 clear, ramping to 0.5 / 0.1 under warning 1 / 2, 0.0 stopped by a field
+# warning_level 3 (2026-12-22): the rear lidar's software field stops AUTO (rear.field_check stop), or its data is lost
 uint8 warning_level         # 0 clear, 1 warning 1 (outer, x0.5), 2 warning 2 (inner, x0.1); appended 2026-10-02

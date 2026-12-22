@@ -937,6 +937,7 @@ class RosAdapter(LeanNode):
                 # WP-H2: what alarms.standing() needs beyond the topics above
                 "dio_ip": _cfg("DIO_IP", ""),
                 "rear_source": self._rear_source,
+                "rear_check": _cfg("REAR_FIELD_CHECK", "off"),
                 "rear_field": (dict(self._rear_field) if self._rear_field
                                and now - self._rear_field_t <= 2.0 else None),
                 "trolley": (dict(self._trolley, age_s=now - self._trolley_t)

@@ -168,6 +168,15 @@ def test_the_drivers_no_data_case_is_never_the_no_trolley_case():
     assert td.case_of(3, -1) == td.CASE_UNKNOWN
 
 
+def test_no_scan_yet_is_quiet_only_until_the_first_scan():
+    from agv_core import config
+
+    d = td.TrolleyDetect(td.Params.from_profile(config))
+    assert d.never and d.tick(0.0) == td.UNKNOWN
+    d.scan(0.0, [5.0] * 1152, -1.658, 0.0029, 0.1, 40.0, counter=1)
+    assert not d.never
+
+
 def test_the_trolley_state_never_selects_a_case():
     """Static: nothing here sets a case, calls a scanner service or publishes an input."""
     here = pathlib.Path(td.__file__).parent

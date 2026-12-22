@@ -710,16 +710,12 @@ def test_the_order_entry_has_one_call_site():
     begins = {name for name, f in funcs.items() if _calls(f, "_begin_premove")}
     # Contract v1.6 section 13 adds two: a RELEASE zone granted while braking for its edge (_run) and the
     # traffic hold (_traffic_tick). Neither may ever leave HOME: only "resume" or "station".
-    assert begins == {"_start", "_order_start", "_hold_tick", "_station_tick", "_run", "_traffic_tick",
-                      "_rear_field_tick"}
+    assert begins == {"_start", "_order_start", "_hold_tick", "_station_tick", "_run", "_traffic_tick"}
     for name in ("_run", "_traffic_tick"):
         for c in _calls(funcs[name], "_begin_premove"):
             strs = {v.value for v in ast.walk(c.args[1]) if isinstance(v, ast.Constant)
                     and isinstance(v.value, str)}
             assert strs and strs <= {"resume", "station"}, (name, ast.unparse(c.args[1]))
-    # The rear field's hold (owner 2026-12-22) only ever goes on with the held run.
-    rear = _calls(funcs["_rear_field_tick"], "_begin_premove")
-    assert [ast.unparse(c.args[1]) for c in rear] == ["'resume'"]
     arg = _calls(funcs["_order_start"], "_begin_premove")[0].args[1]
     assert isinstance(arg, ast.Constant) and arg.value == "start"
     reads = [

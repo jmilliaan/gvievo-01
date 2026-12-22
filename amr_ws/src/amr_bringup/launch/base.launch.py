@@ -225,6 +225,8 @@ def _compose(context):
                     "field_source": field_source(real),
                     # path indices, polarity, the x0.5 factor and the warning-2 stop distance: config/scanner_fields.yaml
                     **scanner_fields.mux_params(scanner_fields.load()),
+                    # The rear lidar stops AUTO like warning 2 (owner, 2026-12-22). No rear lidar in the sim.
+                    "rear_stop": rear_scanner and config.REAR_FIELD_CHECK == "stop",
                     "a_max": 0.3,
                     "alpha_max": 0.4,
                     "d_max": 0.5,
