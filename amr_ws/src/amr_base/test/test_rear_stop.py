@@ -67,7 +67,7 @@ def lease(t):
 
 def cruising(**kw):
     r = Rig(**kw)
-    assert r.run(4.0, r.rear()) == pytest.approx(0.45)
+    assert r.run(6.0, r.rear()) == pytest.approx(0.45)
     r.x = 0.0
     return r
 
@@ -82,7 +82,7 @@ def test_it_stops_like_warning_2_and_goes_on_by_itself():
     assert m.warning_level == 3 and m.warning_active and m.speed_scale == 0.0 and m.reason == "seen"
     assert [c for c, _ in rear.events if c.startswith("REAR")] == ["REAR_FIELD_STOP"]
     assert not any(c == "FIELD_WARNING" for c, _ in rear.events)
-    assert rear.run(4.0, rear.rear()) == pytest.approx(0.45)
+    assert rear.run(6.0, rear.rear()) == pytest.approx(0.45)
     assert rear.out[-1].warning_level == 0
 
 
@@ -92,7 +92,7 @@ def test_lost_data_stops_too_and_says_so(lost):
     assert r.run(4.0, lost) == 0.0
     assert ("REAR_DATA_LOST" in [c for c, _ in r.events]) and "REAR_FIELD_STOP" not in [c for c, _ in r.events]
     assert "no rear lidar data" in r.out[-1].reason
-    assert r.run(4.0, r.rear()) == pytest.approx(0.45)
+    assert r.run(6.0, r.rear()) == pytest.approx(0.45)
 
 
 def test_silence_counts_as_lost():
@@ -109,7 +109,7 @@ def test_the_field_that_stopped_it_must_clear_until_someone_takes_manual():
     assert r.run(4.0, switched) == pytest.approx(0.45), "MANUAL is the way out"
     r = cruising()
     r.run(3.0, r.rear(True, field=STRAIGHT, busy=(STRAIGHT,)))
-    assert r.run(4.0, r.rear()) == pytest.approx(0.45)
+    assert r.run(6.0, r.rear()) == pytest.approx(0.45)
 
 
 def test_the_other_field_being_busy_stops_nothing():
@@ -127,7 +127,7 @@ def test_the_front_keeps_its_say():
     r = cruising()
     r.run(3.0, r.rear(True), front=(True, False, False))
     assert r.out[-1].warning_level == 2
-    assert r.run(4.0, r.rear(), front=(True, True, False)) == pytest.approx(0.225), "warning 1 after it"
+    assert r.run(6.0, r.rear(), front=(True, True, False)) == pytest.approx(0.225), "warning 1 after it"
     r.run(0.1, r.rear(), front=(False, True, True))
     assert r.n._v == 0.0, "the protective field cuts at once"
 
@@ -140,3 +140,60 @@ def test_hand_sources_are_never_touched(source):
 def test_without_the_check_nothing_changes():
     r = cruising(rear_stop=False)
     assert r.run(3.0, r.rear(True)) == pytest.approx(0.45) and r.out[-1].warning_level == 0
+
+
+def horn(r):
+    """What panel_node makes of the mux state on a running trip."""
+    from amr_base import panel_io  # noqa: PLC0415
+
+    m = r.out[-1]
+    return panel_io.alarm_wanted(True, 2, None, m.field_fresh, m.protective_clear, m.warning_active)
+
+
+@pytest.mark.parametrize("stop", ["object", "lost data"])
+def test_two_seconds_of_horn_before_it_goes_on(stop):
+    r = cruising()
+    r.run(3.0, r.rear(True) if stop == "object" else r.rear(data_ok=False, occupied=True))
+    assert horn(r)
+    r.x = 0.0
+    assert r.run(1.9, r.rear()) == 0.0 and r.x == 0.0, "clear, but the horn first"
+    assert horn(r) and r.out[-1].warning_level == 3 and "after the horn" in r.out[-1].reason
+    assert r.run(0.3, r.rear()) > 0.0 and not horn(r)
+
+
+def test_anything_back_in_the_field_starts_the_two_seconds_again():
+    r = cruising()
+    r.run(3.0, r.rear(True))
+    r.x = 0.0
+    r.run(1.5, r.rear())
+    r.run(0.1, r.rear(True))
+    r.run(1.9, r.rear())
+    r.run(0.1)
+    r.run(0.3, None)
+    assert r.run(1.9, r.rear()) == 0.0 and r.x == 0.0
+
+
+def test_a_short_detection_while_braking_still_costs_the_horn():
+    r = cruising()
+    r.run(0.1, r.rear(True))
+    assert r.run(1.9, r.rear()) == 0.0
+    assert r.run(4.0, r.rear()) == pytest.approx(0.45)
+
+
+def test_a_field_occupied_only_before_auto_adds_no_wait():
+    """The Start has its own warning."""
+    r = Rig()
+    r.run(1.0, r.rear(True), auto=False)
+    r.run(0.1, r.rear(), auto=False)
+    assert r.run(0.3, r.rear()) > 0.0
+
+
+def test_stepping_back_into_the_field_that_stopped_it_during_the_horn_counts():
+    """The turning field is active by now and does not see it: the memory must last through the wait."""
+    r = cruising()
+    r.run(3.0, r.rear(True, field=STRAIGHT, busy=(STRAIGHT,)))
+    r.run(1.0, r.rear(False, field=TURNING))
+    r.x = 0.0
+    assert r.run(5.0, r.rear(False, field=TURNING, busy=(STRAIGHT,))) == 0.0 and r.x == 0.0
+    assert r.run(1.9, r.rear(False, field=TURNING)) == 0.0 and horn(r)
+    assert r.run(0.3, r.rear(False, field=TURNING)) > 0.0

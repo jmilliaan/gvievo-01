@@ -646,19 +646,25 @@ class RearStop:
 
     No, stale or bad data stops too. The field that caused a stop must clear as well as the active one: the
     active one can change while the vehicle stands, and the turning field does not see who stands beside it.
+    Once all is clear the stop stands RESUME_S longer (owner, 2026-12-22: 2 s of horn before it goes on):
+    the mux still reports the warning, so panel_node keeps the alarm horn on. Anything back in the field, or
+    lost data, starts that time again.
     The selector in MANUAL drops that memory: a person has taken over (the way out of a trolley wheel
     resting in the field)."""
 
     FRESH_S = 0.2  # /amr/rear/field comes every 50 ms
+    RESUME_S = 2.0  # clear this long, with the horn, before AUTO goes on
 
     def __init__(self) -> None:
         self._latch: int | None = None
+        self._stopped = False  # AUTO was stopped: it owes the horn before it goes on
+        self._clear_t: float | None = None
         self.lost = False
 
     def tick(self, now: float, rear: Rear | None, auto: bool, hand: bool) -> str:
         """Why AUTO must stop, or "". auto: an AUTO source drives. hand: the selector is in MANUAL."""
         if hand:
-            self._latch = None
+            self._latch, self._stopped, self._clear_t = None, False, None
         fresh = rear is not None and _fresh(rear.t_recv, now, self.FRESH_S)
         self.lost = not fresh or not rear.data_ok
         if self.lost:
@@ -668,10 +674,22 @@ class RearStop:
         elif self._latch in rear.busy:
             why = "the rear field that stopped it is still occupied"
         else:
-            why, self._latch = "", None
-        if why and auto and self._latch is None and rear is not None:
-            self._latch = rear.field
+            return self._clear(now)
+        self._clear_t = None
+        if auto:
+            self._stopped = True
+            if self._latch is None and rear is not None:
+                self._latch = rear.field
         return why
+
+    def _clear(self, now: float) -> str:
+        if self._stopped:
+            if self._clear_t is None:
+                self._clear_t = now
+            if now - self._clear_t < self.RESUME_S:
+                return "rear field clear: going on after the horn"
+        self._latch, self._stopped, self._clear_t = None, False, None
+        return ""
 
 
 def nav_topic(base: str, generation: int) -> str:

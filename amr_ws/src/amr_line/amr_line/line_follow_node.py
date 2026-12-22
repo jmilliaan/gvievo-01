@@ -235,7 +235,7 @@ class LineFollowNode(LeanNode):
         self._rf_check = vehicle_config.REAR_FIELD_CHECK
         self._rf, self._rf_t = None, None
         self._rf_logged = self._rf_warned = None
-        self._rf_event_t = -math.inf
+        self._rf_event_t: dict[str, float] = {}
         self._t_last = time.monotonic()
         self._published_zero = True
         # MLS markers (mls-marker-plan 6): the same snapshot shape, rebuilt from /amr/line_marker.
@@ -917,12 +917,14 @@ class LineFollowNode(LeanNode):
             self._trip_log_safe(self._trip_log_rear, now, clear, why)
         else:
             self._rf_logged = None
-        running = self.job.state == lj.RUNNING
-        warn = running and not clear
-        if warn and not self._rf_warned and self._rf_check == "warn" and now - self._rf_event_t >= REAR_EVENT_S:
-            self._rf_event_t = now
-            self._event("REAR_SCANNER_SILENT" if lost else "REAR_FIELD_OCCUPIED", why)
-        self._rf_warned = warn
+        code = None
+        if self.job.state == lj.RUNNING and not clear:
+            code = "REAR_SCANNER_SILENT" if lost else "REAR_FIELD_OCCUPIED"  # lost data is not an object
+        if (code and code != self._rf_warned and self._rf_check == "warn"
+                and now - self._rf_event_t.get(code, -math.inf) >= REAR_EVENT_S):
+            self._rf_event_t[code] = now
+            self._event(code, why)
+        self._rf_warned = code
 
     def _trip_log_rear(self, now, clear, why) -> None:
         """A `rear` row at each change of verdict, field or data state."""

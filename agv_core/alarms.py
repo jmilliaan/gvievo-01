@@ -443,10 +443,10 @@ def _rows() -> tuple[Alarm, ...]:
           "trolley_node saw no /rear/scan within rear.stale_s, a malformed scan, or a repeated scan counter. "
           "The state goes UNKNOWN and needs a full debounce to leave. The stop path is the FX3, not this."),
         a("REAR_FIELD_STOP", WARN, "auto", "Stopped: something is beside or behind the AGV",
-          "Clear the area beside and behind the AGV. It goes on by itself. If a trolley wheel is in the way, "
+          "Clear the area beside and behind the AGV. It goes on by itself after 2 s of horn. If a trolley wheel is in the way, "
           "turn to MANUAL, drive clear, then AUTO and Start.",
           "rear.field_check stop: cmd_mux brings AUTO to zero like warning 2 (gating.RearStop, MuxState "
-          "warning_level 3) while /amr/rear/field reads occupied; it waits for the field that caused the stop "
+          "warning_level 3) while /amr/rear/field reads occupied and for 2 s after; it waits for the field that caused the stop "
           "too. A software check of Ethernet scan data with no PL (amr_base.rear_fields), never the safety stop."),
         a("REAR_DATA_LOST", WARN, "auto", "Stopped: no data from the rear lidar",
           "Check the rear lidar's power and network cable. In MANUAL the AGV can still be driven. If it stays, "
