@@ -15,6 +15,7 @@ os.environ["AGV_PROFILE"] = "agv-01"
 SIM_TESTS = [
     "test_odom_accuracy.py",
     "test_square_drive.py",
+    "test_rear_stop_sim.py",
 ]
 
 collect_ignore = [] if os.environ.get("AMR_SIM_TESTS") == "1" else list(SIM_TESTS)

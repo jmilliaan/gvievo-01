@@ -71,6 +71,7 @@ class Adapter(Protocol):
     def event_log_files(self) -> list[str]: ...
     def manual_allowed(self) -> tuple[bool, str]: ...  # optional (hasattr): the demo has no lease
     live: Any  # live.LiveStore; optional (hasattr): the demo serves no live view
+    rear_outlines: Any  # () -> dict; optional (hasattr), as live
     # tape layer (2026-10-02): clear moves nothing; only physical Start runs (no arm, 2026-10-07)
     def line_clear(self) -> tuple[bool, str]: ...
     def line_mission(self, name: str) -> tuple[bool, str]: ...
@@ -725,6 +726,11 @@ def create_app(
         if not hasattr(adapter, "live"):
             return jsonify({"generation": 0, "pose": None, "scan": None})
         return jsonify(adapter.live.pose_scan())
+
+    @app.get("/api/live/rear_fields")
+    def api_live_rear_fields():
+        """The rear lidar's field outlines in the vehicle frame; fixed until a restart, asked for once."""
+        return jsonify(adapter.rear_outlines() if hasattr(adapter, "rear_outlines") else {})
 
     # ---- supervisor operations: accepted (202) vs completed (poll /api/operations/<id>) ----
 

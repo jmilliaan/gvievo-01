@@ -142,3 +142,14 @@ def test_the_api_and_the_page_carry_it(tmp_path):
     assert 'id="trip-view"' in html and 'data-dir="cw"' in html and 'data-dir="ccw"' in html
     idle, _ = app_for(merged(), tmp_path)
     assert idle.get("/api/alarms").get_json()["trip"] is None
+
+
+def test_a_rear_stop_says_where_to_look_and_that_it_goes_on_by_itself():
+    run = {"state_name": "RUNNING", "hold_cause": "", "serve_stopped": False}
+    mux = {"source": "line", "warning_level": 3, "reason": "seen"}
+    ok = {"occupied": True, "data_ok": True, "detail": "", "field": "straight"}
+    v = shown(run, mux=mux, rear_field=ok, rear_check="stop")
+    assert v["kind"] == "field" and "belakang" in v["title"] and "jalan sendiri" in v["note"] and not v["press"]
+    v = shown(run, mux=mux, rear_field=dict(ok, data_ok=False), rear_check="stop")
+    assert "Tidak ada data" in v["title"]
+    assert shown(run, mux=dict(mux, warning_level=0), rear_field=ok, rear_check="stop")["kind"] == "driving"

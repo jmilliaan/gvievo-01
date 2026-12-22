@@ -179,7 +179,7 @@ under another username means editing `amr.service` (`User=`, `Group=`,
 
 | Interface | Driver | Managed by | Address | Peer |
 |---|---|---|---|---|
-| `enp2s0` (LAN1) | `igc` (Intel i226, `8086:125c`) | netplan → networkd | `192.168.1.10/24`, no gateway, no DNS | DIO island `192.168.1.30:502` (Modbus TCP), RFID reader `192.168.1.200:2022` |
+| `enp2s0` (LAN1) | `igc` (Intel i226, `8086:125c`) | netplan → networkd | `192.168.1.10/24`, no gateway, no DNS | DIO island `192.168.1.30:502` (Modbus TCP); behind its second port the rear nanoScan3 `192.168.1.11` (CoLa2 TCP 2122, UDP data → host `:6061`). RFID reader `192.168.1.200:2022`: removed |
 | `enp3s0` (LAN2) | `igc` | netplan → networkd | `192.168.3.2/24`, no gateway, no DNS | nanoScan3 `192.168.3.10` (CoLa2 TCP 2122, UDP data → host `:6060`) |
 | `wlp1s0` | `iwlwifi` (Intel 7260) | NetworkManager | per unit (`192.168.2.110/24` unit 1, `192.168.2.120/24` unit 2), gw `192.168.2.5` (station PC, ICS), DNS 1.1.1.1/8.8.8.8, metric 700 | SSID `agv_field` — the operator tablet reaches `http://<unit address>:5001` here |
 | `usb0` | `cdc_ether`/`rndis` | netplan → networkd | DHCP, metric 100 | phone tether: maintenance uplink and remote SSH |
@@ -196,10 +196,46 @@ two wired LANs never carry a default route — a third would blackhole traffic.
 |---|---|---|
 | Oriental Motor BLV-R ×2 | CANopen node IDs 1 (left) / 2 (right), 125 kbps, `1016h` volatile | MEXE02 over USB |
 | SICK MLS | node ID 10, 125 kbps, TPDO1 `0x18A` @100 Hz track; yaw-rate TPDO disabled | CANopen SDO (no SOPAS used); 2006h:01 = 3 Standard enhanced for flush diverters, set with `read_mls set-variant --value 3 --go` (2026-10-07) |
-| SICK nanoScan3 | IP `192.168.3.10`; fields, monitoring cases | Safety Designer (read-only for us) |
+| SICK nanoScan3, front | IP `192.168.3.10`; fields, monitoring cases | Safety Designer (read-only for us) |
+| SICK nanoScan3, rear | IP `192.168.1.11`/24, no router; data output, see [the rear lidar](#the-rear-lidar) | Safety Designer |
 | Modbus I/O island | IP `192.168.1.30`, unit 1 | vendor web page |
 | RFID reader (Chafon CF821, CP-203910_V1.13 / RN370MU-910) | IP `192.168.1.200`/24, GW `192.168.1.1`, TCP 2022, MAC `8C:4B:41:3B:CC:A4`, device addr 1. Read back 2026-10-08: WorkMode 1 active, Interface `0x80` RS232 (tags still stream over TCP), Region 1 US 902.75–927.25 MHz (49 × 500 kHz), 30 dBm, Q 4, S0, filter 0, buffer off, remote push off. The profile's `rfid.expect_*` must match; the driver warns on drift. Region change to Indonesia 920–923 MHz (custom region 0) is pending | "UHF Even Reader" V1.6.3, a **Windows** program: `tools/uhf-even/Software/UHF Even Reader V1.6.3/UHF Even Reader.exe` in the repo, run from a laptop on LAN1's subnet; the driver only queries |
 | Jog pendant / panel | DI1 Start, DI2 Reset, DI3 AUTO/MANUAL, DI4–7 FWD/RVS/LEFT/RIGHT, DO0 horn | wiring, `profiles/agv-01.json` |
+
+#### The rear lidar
+
+Both units since 2026-12-22. Its software field stops AUTO, but it is **not** a safety function and earns no
+PL: the data comes over Ethernet. Protecting people behind the vehicle is the FX3's job, in hardware.
+
+1. **Cable:** scanner Ethernet → second port of the DIO module (`192.168.1.30`) → its first port → `enp2s0`.
+   No new netplan file: `60-rfid-lan1.yaml` already gives `enp2s0` `192.168.1.10/24`. Without power on the
+   DIO module the rear lidar is gone too.
+2. **Safety Designer, Network settings** (done by a person): IP `192.168.1.11`, mask `255.255.255.0`, no router.
+3. **Safety Designer, data output, Channel 1:** on request and continuously to a target computer; target IP
+   `192.168.1.10` (the PC, **not** the scanner's own address), UDP port `6061`; blocks Device Status,
+   Configuration of Data Output, Measurement Data, Application Data. Channel 2 stays deactivated. The ROS
+   driver sets its own target, rate and angles when it starts (`nanoscan3_rear.yaml`).
+4. **Mount:** upright, facing straight back, scan centre 322.9 mm behind the drive axle, scan plane 109 mm
+   above the floor (from the study's CAD, not measured on a vehicle).
+5. **Profile, block `rear`:**
+
+| Key | Value | Meaning |
+|---|---|---|
+| `source` | `monitor` | driver and `trolley_node`; the uncalibrated trolley reading stays out of the trips. `scanner` only after the calibration |
+| `field_check` | `stop` | AUTO stops like front warning 2 and goes on by itself. `warn` = alarm only, `off` = not evaluated |
+| `sensor_ip`, `host_ip`, `port` | `192.168.1.11`, `192.168.1.10`, `6061` | `port` is never the front's 6060 |
+| `laser_x_m`, `laser_z_m`, `laser_yaw_rad` | `-0.3229`, `0.019`, `3.14159` | the mount, from the drive axle's centre |
+
+6. **Check**, service running, nothing within 1 m behind and beside the vehicle:
+
+```bash
+ping -c3 -I enp2s0 192.168.1.11          # 0 % loss
+ros2 topic hz /rear/scan                 # about 17 Hz
+ros2 topic echo --once /amr/rear/field   # data_ok: true, occupied: false
+```
+
+   Then hold a box beside the vehicle, 0.5 m from the scanner: `occupied` turns true and `bearing_deg` is about
+   90 on the left, -90 on the right. Sides swapped means the scanner is mounted upside down.
 
 Nothing in this guide changes those. The profile (`profiles/agv-01.json`) must
 agree with them and is validated at boot; a mismatch is fatal, not silent. On a
@@ -780,7 +816,7 @@ Cutover is a **witnessed** step (RUNBOOK §5–§6): E-stop engaged, a person at
 vehicle, drives powered, `can0` up, scanner and I/O island reachable.
 
 ```bash
-ping -c1 192.168.1.30 && ping -c1 192.168.3.10          # DIO island, scanner
+ping -c1 192.168.1.30 && ping -c1 192.168.3.10 && ping -c1 192.168.1.11   # DIO island, front and rear scanner
 python3 -m agv_core.drivers.canbus.verify_bus            # nodes 1, 2, 10 answer (service stopped)
 sudo systemctl enable --now amr.service
 journalctl -u amr.service -f                             # reaches IDLE; web on :5001
@@ -1160,7 +1196,8 @@ reads, no writes: none of these takes `--go`.
 | MLS IMU | `python3 -m agv_core.drivers.canbus.read_imu show` | answers with plausible gyro/accel (vehicle still: yaw rate ~0, accel ~1 g); TPDO mapping as unit 1 (the IMU is SDO-polled by drive_node) |
 | I/O island | `ping -c3 -I enp2s0 192.168.1.30` | 0 % loss; panel edges in 9.2 item 7 |
 | RFID reader | **n/a: not used.** `rfid.enabled` is false on both profiles (unified plan decision 23, 2026-11-16) and unit 2 has no reader fitted (owner, 2026-11-18). Skip this row. Only if a profile turns RFID on again: `ping -c3 -I enp2s0 192.168.1.200`, then the driver's start log (`journalctl -u amr \| grep -i rfid`) | n/a. With RFID on: 0 % loss; **no** `expect_*` drift warning: WorkMode 1, region 1, 30 dBm |
-| nanoScan3 | `ping -c3 -I enp3s0 192.168.3.10`; Safety Designer: the project uploaded is the one unit 1 runs (compare the checksum Safety Designer shows) | fields and cases match unit 1; then 9.2 item 8 |
+| nanoScan3, rear | [the rear lidar](#the-rear-lidar), step 6 | as listed there |
+| nanoScan3, front | `ping -c3 -I enp3s0 192.168.3.10`; Safety Designer: the project uploaded is the one unit 1 runs (compare the checksum Safety Designer shows) | fields and cases match unit 1; then 9.2 item 8 |
 
 ### 9.2 System acceptance
 
@@ -1168,12 +1205,12 @@ Run all of these once, in order, before the vehicle leaves the bench.
 
 1. **Cold boot with the monitor unplugged.** `systemctl status amr lightdm canable@can0 nginx` all `active`. Plug the monitor in after 2 min → UI appears, full-screen, native size.
 2. **`ip route`** shows exactly two defaults (`usb0` 100, `wlp1s0` 700) and none via the wired ports. `networkctl list` shows `enp2s0/enp3s0 configured`, `wlp1s0 unmanaged`.
-3. **Peers**: `ping -c3 -I enp2s0 192.168.1.30` and `ping -c3 -I enp3s0 192.168.3.10`, both 0 % loss. (The RFID reader at `192.168.1.200` is not pinged: RFID is off on both units, and unit 2 has no reader.)
+3. **Peers**: `ping -c3 -I enp2s0 192.168.1.30`, `ping -c3 -I enp2s0 192.168.1.11` and `ping -c3 -I enp3s0 192.168.3.10`, all 0 % loss. (The RFID reader at `192.168.1.200` is not pinged: RFID is off on both units, and unit 2 has no reader.)
 4. **CAN** (service stopped): `candump -n 20 can0` shows TPDOs from `0x181/0x182` and `0x18A`; `python3 -m agv_core.drivers.canbus.verify_bus` → nodes 1, 2, 10 answer; `verify_drivers` → BLV-R identity.
 5. **Bench tools refuse while the service runs** (`/run/lock/amr` owner named in the error).
 6. **`amr.service` reaches IDLE** (RUNBOOK §1 boot check) with `journalctl -u amr.service` free of tracebacks; `pgrep -af 'amr_|nav2|slam_toolbox'` empty after `systemctl stop amr`.
 7. **Panel**: on the I/O page each Start/Reset press produces one edge, the selector tracks, a held Start produces one edge (RUNBOOK T12).
-8. **Scanner**: `ros2 topic hz /scan` ≈ 17 Hz (`skip: 1` in `nanoscan3.yaml` publishes every 2nd scan, a CPU decision of 2026-10-02; the raw UDP stream is ~34 Hz); `/output_paths` publishes; contamination warning absent.
+8. **Scanner**: `ros2 topic hz /scan` ≈ 17 Hz (`skip: 1` in `nanoscan3.yaml` publishes every 2nd scan, a CPU decision of 2026-10-02; the raw UDP stream is ~34 Hz); `/output_paths` publishes; `/rear/scan` ≈ 17 Hz and `/amr/rear/field` 20 Hz with `data_ok: true`; contamination warning absent on both.
 9. **Kiosk escape table** (7.7) passes; `sudo pkill -9 Xorg` does not touch `amr.service` (`journalctl -u amr -u canable@can0 --since -2min` shows nothing new).
 10. **Unplug the CANable** → `amr.service` stops (`BindsTo`); replug → both come back (`canable@can0` pulls `amr.service` in once it is enabled with `WantedBy=canable@can0.service`: `ls /etc/systemd/system/canable@can0.service.wants/` lists `amr.service`); drives may show `8130h` and need a power cycle (expected, RUNBOOK §4).
 11. **20 min idle** → no screen blanking, no sleep.

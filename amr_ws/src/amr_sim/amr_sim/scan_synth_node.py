@@ -7,14 +7,19 @@ sigma 0.01 m. Optional clutter: N random rectangles added to the world at
 startup, so a survey/localisation run sees objects the reference map does not.
 
 Publishes on the frame `laser_frame`; stamps at the ground-truth sample time.
+
+rear:=true adds the rear lidar on /rear/scan from the same world, so /sim/add_obstacle is seen by both:
+the profile's pose, the driver's window (+/-105.5 deg, 1/6 deg) and rate. trolley:=A (a type of the study
+file) also tows a trolley, whose wheels the rear lidar sees.
 """
 
+import json
 import math
 import os
 import random
 
 import numpy as np
-from agv_core import se2
+from agv_core import config, se2
 from ament_index_python.packages import get_package_share_directory
 from amr_maps.raycast import ScanGeometry, cast, nanoscan3
 from nav_msgs.msg import Odometry
@@ -25,6 +30,10 @@ from amr_base.lean_node import LeanNode, run
 from amr_base.qos import SENSOR_DATA
 from amr_interfaces.srv import AddObstacle
 from amr_maps import grid as gridio
+from amr_sim.towed_trolley import TowedTrolley
+
+REAR_HALF_DEG, REAR_BEAMS = 105.5, 1267
+REAR_RATE_HZ, REAR_RANGE_M = 17.0, 5.0  # 5 m: the fields end at 0.8 m, and each ray costs CPU
 
 
 class ScanSynth(LeanNode):
@@ -50,6 +59,8 @@ class ScanSynth(LeanNode):
         self.declare_parameter("clutter_count", 0)
         self.declare_parameter("clutter_size_m", 1.2)
         self.declare_parameter("seed", 0)
+        self.declare_parameter("rear", False)
+        self.declare_parameter("trolley", "")  # "" = none, else a type of the study file
         p = self.get_parameter
 
         self.world = gridio.read(p("world_yaml").value)
@@ -76,6 +87,10 @@ class ScanSynth(LeanNode):
         self._pub = self.create_publisher(LaserScan, "/scan", SENSOR_DATA)
         self.create_subscription(Odometry, "/sim/ground_truth", self._on_truth, SENSOR_DATA)
         self.create_timer(self.dt, self._tick)
+        self.trolley: TowedTrolley | None = None
+        self._truth_t: float | None = None
+        if p("rear").value:
+            self._rear_init(str(p("trolley").value))
         self.get_logger().info(
             f"world {os.path.basename(p('world_yaml').value)} {self.world.width}x{self.world.height} @ "
             f"{self.world.meta.resolution} m, {self.geom.beams} beams / {p('fov_deg').value} deg, "
@@ -125,35 +140,72 @@ class ScanSynth(LeanNode):
         self.get_logger().info(res.message)
         return res
 
+    def _rear_init(self, kind: str) -> None:
+        if kind:
+            path = os.path.join(config.PROFILE_DIR, "rear", "rear_scan_fields.json")
+            with open(path, encoding="utf-8") as fh:
+                self.trolley = TowedTrolley(json.load(fh), kind)
+        half = math.radians(REAR_HALF_DEG)
+        self.rear_geom = ScanGeometry(-half, half, REAR_BEAMS, nanoscan3().range_min, REAR_RANGE_M)
+        self._pub_rear = self.create_publisher(LaserScan, "/rear/scan", SENSOR_DATA)
+        self.create_timer(1.0 / REAR_RATE_HZ, self._rear_tick)
+        self.get_logger().info(f"rear lidar on /rear/scan, trolley {kind or 'none'}")
+
     def _on_truth(self, msg: Odometry) -> None:
         self._truth = msg
+        if self.trolley is None:
+            return
+        now = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        if self._truth_t is not None and 0.0 < now - self._truth_t < 0.5:
+            self.trolley.move(now - self._truth_t, msg.twist.twist.linear.x, msg.twist.twist.angular.z)
+        self._truth_t = now
+
+    def _rear_tick(self) -> None:
+        if self._truth is None:
+            return
+        g, mount = self.rear_geom, (config.REAR_LASER_X_M, config.REAR_LASER_Y_M, config.REAR_LASER_YAW_RAD)
+        ranges = self._cast(self._truth, *mount, g)
+        if self.trolley is not None:
+            ranges = np.minimum(ranges, self.trolley.ranges(g.angles, *mount))
+        # Nothing in range reads just past range_max, with noise: a real scan never repeats bit for bit,
+        # and rear_fields takes one that does for a frozen scanner.
+        ranges[~np.isfinite(ranges)] = g.range_max + 1.0
+        ranges += self._rng.normal(0.0, max(self.noise, 1e-4), len(ranges))
+        self._pub_rear.publish(self._message(self._truth, "rear_laser_frame", g, 1.0 / REAR_RATE_HZ, ranges))
 
     def _tick(self) -> None:
         if self._truth is None:
             return
         t = self._truth
-        q = t.pose.pose.orientation
-        yaw = se2.yaw_of(q)
-        bx, by = t.pose.pose.position.x, t.pose.pose.position.y
-        lx = bx + self.lx * math.cos(yaw) - self.ly * math.sin(yaw)
-        ly = by + self.lx * math.sin(yaw) + self.ly * math.cos(yaw)
-        ranges = cast(self.world, lx, ly, yaw + self.lyaw, self.geom)
+        ranges = self._cast(t, self.lx, self.ly, self.lyaw, self.geom)
         finite = np.isfinite(ranges)
         if self.noise > 0.0:
             ranges[finite] += self._rng.normal(0.0, self.noise, int(finite.sum()))
+        self._pub.publish(self._message(t, self.frame_id, self.geom, self.dt, ranges))
 
+    def _cast(self, t: Odometry, x: float, y: float, turn: float, geom: ScanGeometry):
+        """Ranges of a laser mounted at (x, y, turn) on the vehicle at its true pose."""
+        q = t.pose.pose.orientation
+        yaw = se2.yaw_of(q)
+        bx, by = t.pose.pose.position.x, t.pose.pose.position.y
+        lx = bx + x * math.cos(yaw) - y * math.sin(yaw)
+        ly = by + x * math.sin(yaw) + y * math.cos(yaw)
+        return cast(self.world, lx, ly, yaw + turn, geom)
+
+    @staticmethod
+    def _message(t: Odometry, frame: str, geom: ScanGeometry, period: float, ranges) -> LaserScan:
         m = LaserScan()
         m.header.stamp = t.header.stamp
-        m.header.frame_id = self.frame_id
-        m.angle_min = float(self.geom.angle_min)
-        m.angle_max = float(self.geom.angle_max)
-        m.angle_increment = float(self.geom.angle_increment)
+        m.header.frame_id = frame
+        m.angle_min = float(geom.angle_min)
+        m.angle_max = float(geom.angle_max)
+        m.angle_increment = float(geom.angle_increment)
         m.time_increment = 0.0
-        m.scan_time = float(self.dt)
-        m.range_min = float(self.geom.range_min)
-        m.range_max = float(self.geom.range_max)
+        m.scan_time = float(period)
+        m.range_min = float(geom.range_min)
+        m.range_max = float(geom.range_max)
         m.ranges = ranges.tolist()
-        self._pub.publish(m)
+        return m
 
 
 def main(args=None) -> None:

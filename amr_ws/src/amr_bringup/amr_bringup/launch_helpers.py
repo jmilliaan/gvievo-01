@@ -34,10 +34,19 @@ QUIET_FLAG = "--disable-external-lib-logs"
 # Sim only (WP-T2): fake_output_paths computes /output_paths from the synthetic scan, and the mux,
 # follower and executor read it instead of assuming the field clear. Opt-in; never on a vehicle.
 SIM_FIELDS_ENV = "AMR_SIM_FIELDS"
+# Sim only (2026-12-22): scan_synth adds the rear lidar and trolley_node evaluates it, so the mux's rear stop
+# runs as on the vehicle (rear.field_check). "1" = no trolley, a type of the study file (A..G) tows one.
+SIM_REAR_ENV = "AMR_SIM_REAR"
 
 
 def sim_fields() -> bool:
     return os.environ.get(SIM_FIELDS_ENV, "").strip() == "1"
+
+
+def sim_rear() -> str:
+    """"" = off, "1" = the rear lidar alone, else the towed trolley's type."""
+    v = os.environ.get(SIM_REAR_ENV, "").strip()
+    return "" if v == "0" else v
 
 
 def field_source(real: bool) -> str:
