@@ -254,6 +254,11 @@ I am at still works as before.
 - **Proven offline only** (all 10 logged MANUAL cases). Floor checks: a jog of 3 m or more on plain tape; back to HOME
   before ATT; back to HOME with the trolley on; next to a fork (refused); after the U-turn.
 
+**Fixed 2026-12-22, from the review of AGV-1's port:** a Reset outside a trip no longer switches the map
+position off; a wrong branch goes on from the map too; an ATT once reached stays reached; at HOME no fresh
+start once a zone was given back; travel while the encoder counts are out makes the last map position old,
+and no Start is taken until the counts are back.
+
 ## 4a. As built, 2026-12-09 (dev box only, uncommitted)
 
 Phase 1 and Phase 2 are built. Laptop tests: amr_line 800 passed, with the same 8 Windows failures as

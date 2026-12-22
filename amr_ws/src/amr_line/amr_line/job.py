@@ -165,6 +165,9 @@ _HOLD_TEXT = {"authority": "authority lost: {why}",
 # adds nothing.
 MANUAL_TRUST_M = 2.0
 MANUAL_TRUST_DEG = 30.0
+# More wheel travel or turn than this while the encoder counts were out: the last map position is old.
+COUNTS_GAP_MAX_M = 0.05
+COUNTS_GAP_MAX_DEG = 3.0
 # Holds that keep their own story through a MANUAL spell: their Start does something of its own
 # (a station departure, a zone gate, a pivot check) or the cause still stands (the E-stop). Any
 # other hold becomes `manual`.
@@ -355,6 +358,10 @@ class FollowJob:
         self._zones_fn = None
         self._zones_seen = (None, False)    # (when, any zone drawn): the polygon check, cached
         self._zone_lost = ""                # requestId revoked while inside: stop, until Reset (13.7)
+        # The node sets these once, so no reset may clear them.
+        self.map_fix = None         # TapeRuntime.map_fix, map_take: the place from the map (None = I am
+        self.map_take = None        # at only)
+        self.map_blind = None       # TapeRuntime.pose_blind: moved unseen, so the last pose is old
         self.reset()
 
     # -- lifecycle ---------------------------------------------------------
@@ -380,6 +387,7 @@ class FollowJob:
         self._premove = None        # {"kind", "since", "back"} while ARMED
         self.diag = {}
         self._counts_ref = None     # encoder counts at the last tick, for wheel travel
+        self._counts_last = None    # the last counts there were, kept through a gap
         self.step_m = None          # wheel travel this tick, None when counts are unavailable
         # Wheel travel with the line sensor silent, or on a marker run with the marker stream
         # down, the decel into the hold included (WP-A3). Survives a HOLD; a new run and a
@@ -397,8 +405,6 @@ class FollowJob:
         self._end_gone = 0          # ticks the tape has been gone with a U-turn read pending
         self._manual = None         # a MANUAL spell during a held trip: {"travel", "yaw_deg", "unknown"}
         self._need_pos = ""         # why this held trip needs its position (map, I am at) before a Start
-        self.map_fix = None         # TapeRuntime.map_fix, map_take: the place from the map (the node sets
-        self.map_take = None        # them; None = I am at only)
         self._map_asked = None      # (time, S) of a first Start on a place that needs a second one
         self._moved_by_hand = False  # the resume after a MANUAL spell or I am at: the PID starts afresh
         if self.trip is not None:
@@ -1013,7 +1019,7 @@ class FollowJob:
     def _new_spell(self, S=None):
         """S: where the trip stood when the spell began, None when it did not know."""
         self._map_asked = None
-        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": "", "S": S}
+        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": "", "S": S, "gap": None}
 
     def _to_manual(self, why):
         """D3: the selector left AUTO during a trip. RUNNING holds `manual`; a hold keeps its story if
@@ -1029,6 +1035,8 @@ class FollowJob:
             self._hold_since = self._auto_since = None
         known = not self._need_pos and not (self._loc or {}).get("lost")
         self._manual = self._new_spell(getattr(self.tape, "S", None) if known else None)
+        if self._counts_ref is None:
+            self._manual["gap"] = self._counts_last     # the counts were already missing at this tick
         self.reason = f"held ({self.hold_cause}): MANUAL: jog as needed, then AUTO and Start"
         if self.tape is not None:
             self.tape.events.append(("warn", f"selector left AUTO during the trip: held ({self.hold_cause}); "
@@ -1043,6 +1051,7 @@ class FollowJob:
         if self.step_m is None:
             if moving and not m["unknown"]:
                 m["unknown"] = "no encoder counts while the AGV was moved"
+            self._manual_gap(i, m)
             return
         m["travel"] += abs(self.step_m)
         if moving:
@@ -1051,6 +1060,21 @@ class FollowJob:
                     m["unknown"] = "no yaw rate while the AGV was moved"
             else:
                 m["yaw_deg"] += math.degrees(i.yaw_rate * i.dt)
+
+    def _manual_gap(self, i, m):
+        """The counts are out, or back: travel in between was seen by neither the locator nor AMCL, so the
+        last map position is old."""
+        from amr_line import uturn  # noqa: PLC0415
+
+        if i.counts is None or not i.counts_per_rev:
+            m["gap"] = m["gap"] or self._counts_last
+            return
+        gap, m["gap"] = m["gap"], None
+        if gap is None or self.map_blind is None:
+            return
+        if uturn.unsigned_travel_m(i.counts, gap, i.counts_per_rev) > COUNTS_GAP_MAX_M \
+                or abs(uturn.pivot_deg(gap, i.counts, i.counts_per_rev, "ccw")) > COUNTS_GAP_MAX_DEG:
+            self.map_blind()
 
     def _manual_why(self):
         """Why the position after the spell cannot be trusted, or ""."""
@@ -1124,7 +1148,10 @@ class FollowJob:
                            f"Run; {end}")
             return 0.0, 0.0
         p = self._prerequisite(i, torque=False) or ("" if self._tape_seen(i) else "the tape is not under the "
-                                                    "sensor") or ("" if i.wheels_still else "the wheels move")
+                                                    "sensor")
+        if not p and (i.counts is None or not i.counts_per_rev or m["gap"] is not None):
+            p = "no encoder counts yet"         # the map position may be from before the gap
+        p = p or ("" if i.wheels_still else "the wheels move")
         press = i.start_edge and not p
         if pick.kind == "end":
             if press:
@@ -1148,11 +1175,14 @@ class FollowJob:
             self.reason = (f"held ({cause}): the map has the AGV at {pick.text}: {ask}; {end}"
                            + (f" ({doubt})" if doubt else "") + (f" ({p})" if p else ""))
             return 0.0, 0.0
-        ok, why = self.map_take(pick.S, self.tape.route.ident,
-                                mp.SIGMA_SURE_M if not doubt else mp.SIGMA_UNSURE_M)
+        sigma = mp.SIGMA_SURE_M if not doubt else mp.SIGMA_UNSURE_M
+        ok, why = self.map_take(pick.S, self.tape.route.ident, sigma)
         if not ok:
             self.reason = f"held ({cause}): {NEEDS_POSITION}: {why}"
             return 0.0, 0.0
+        # The warning reads this until the next tick: the restarted locator, not the old one's latches.
+        self.tape.locate(dict(i.loc or {}, started=True, route=self.tape.route.ident, S=pick.S, sigma=sigma,
+                              lost="", amcl_out="", wrong_branch="", wrong_node=""), 0.0)
         self.relocated({"id": pick.text, "S": pick.S}, by="map position", note=doubt)
         self._manual = self._map_asked = None
         return self._hold_tick(i, pre)
@@ -1514,6 +1544,10 @@ class FollowJob:
                 self.tape.locate(i.loc, 0.0)
             self.tape.scan(i.now, False, self.f)
             self.tape.marker_lost = None
+            if self.tape.fault and self._need_pos and self._manual is not None:
+                # The locator keeps its wrong branch until it restarts. Held for its position already:
+                # the map (or I am at) gives a new place, and that restarts it.
+                self.tape.fault = None
             if self.tape.fault:
                 return self._tape_fault()
             # A hold never moves the junction state (2026-12-03): frozen until the run drives again.
@@ -1772,6 +1806,8 @@ class FollowJob:
 
         counts, ref = i.counts, self._counts_ref
         self._counts_ref = tuple(counts) if counts is not None else None
+        if counts is not None and i.counts_per_rev:
+            self._counts_last = tuple(counts)
         if counts is None or ref is None or not i.counts_per_rev:
             return None
         return uturn.unsigned_travel_m(counts, ref, i.counts_per_rev)

@@ -316,3 +316,91 @@ def test_a_short_gap_in_the_counts_is_fine_a_long_one_needs_a_new_pose():
     x, y, h = r.point(7.0)
     rt.amcl(1.9, 1.9, x, y, h, 1e-4, 0.0, 1e-4)
     assert not rt.map_fix(r.ident).why
+
+
+# ---- a gap in the encoder counts and the map position together ---------------------------------
+
+def test_no_place_is_taken_while_the_counts_are_out():
+    """The pose may be from before the gap; still wheels and a good pose are not enough."""
+    w = hook(trip_world(5.0))
+    by_hand(w, w.S)
+    w.tick(counts=None, counts_per_rev=0.0)
+    w.tick(counts=None, counts_per_rev=0.0, start_edge=True)
+    assert w.job.state == lj.HOLD and not w.taken and "no encoder counts yet" in w.job.reason, w.job.reason
+    w.drive(0.1)
+    w.press_start()
+    assert running(w) and w.taken, w.job.reason
+
+
+@pytest.mark.parametrize("metres, blind", [(0.0, 0), (0.3, 1)])
+def test_travel_inside_a_gap_makes_the_last_pose_old(metres, blind):
+    """Also once the position is already lost: the locator and AMCL never see that travel."""
+    w = hook(trip_world(5.0))
+    by_hand(w, w.S)
+    assert w.job._need_pos
+    calls = []
+    w.job.map_blind = lambda: calls.append(1)
+    for _ in range(5):
+        w.tick(panel_auto=False, counts=None, counts_per_rev=0.0, wheels_still=False)
+    w.move(metres)
+    w.tick(panel_auto=False)
+    assert len(calls) == blind
+
+
+def test_a_pose_made_old_by_unseen_travel_waits_for_a_new_one():
+    rt, r = _runtime()
+    rt.pose_blind()
+    assert "wheel counts were out" in rt.map_fix(r.ident).why
+    x, y, h = r.point(7.0)
+    rt.amcl(0.1, 0.0, x, y, h, 1e-4, 0.0, 1e-4)
+    assert rt.map_fix(r.ident).why, "taken before it moved, delivered after"
+    rt.amcl(0.1, 0.1, x, y, h, 1e-4, 0.0, 1e-4)
+    assert not rt.map_fix(r.ident).why
+
+
+# ---- what the 2026-12-22 review of the AGV-1 port found ---------------------------------------------------
+
+def test_a_reset_between_trips_keeps_the_map():
+    w = hook(trip_world(5.0))
+    w.job.map_blind = blind = object()
+    fix, take = w.job.map_fix, w.job.map_take
+    w.job.reset()
+    assert w.job.map_fix is fix and w.job.map_take is take and w.job.map_blind is blind
+
+
+def test_a_latched_wrong_branch_goes_on_from_the_map_too():
+    """The locator keeps its wrong branch until map_take restarts it."""
+    w = hook(trip_world(5.0))
+    take = w.job.map_take
+
+    def restart(S, ident, sigma):
+        w.wrong = ""
+        return take(S, ident, sigma)
+    w.job.map_take = restart
+    w.wrong = "wrong branch at J-B: ordered right, the pose fits J-B:straight>X"
+    w.tick()
+    assert w.job.hold_cause == "relocate", w.job.reason
+    by_hand(w, w.S, lose=False)
+    w.press_start()
+    w.drive(0.2)
+    assert w.job.state == lj.HOLD and not w.taken and "press Start again" in w.job.reason, w.job.reason
+    w.press_start()
+    assert w.job.state == lj.ARMED and w.taken, w.job.reason
+    assert running(w), w.job.reason
+    w.drive(0.5)
+    assert w.job.state == lj.RUNNING, w.job.reason
+
+
+def test_attach_once_reached_stays_reached_when_put_back_before_it():
+    w = trip_world(1.0)
+    parked_at(w, "ATT")
+    w.job.tape.reseat(w.at("ATT") - 3.0)
+    assert w.job.tape.attach_reached()
+
+
+def test_home_is_no_fresh_start_once_a_zone_was_given_back():
+    _m, _g, t, r = _route()
+    for done, kind in ((False, "go"), (True, "end")):
+        c = mp.choose(mp.Fix(places=((r.S_start, 0.0),), sure=True), r, t, reached=False, back=False,
+                      zones=[{"done": done, "S_in": 6.0, "S_out": 9.0, "zone": "CLUSTER"}])
+        assert c.kind == kind, c

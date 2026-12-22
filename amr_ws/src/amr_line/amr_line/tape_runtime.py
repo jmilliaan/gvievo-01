@@ -72,6 +72,7 @@ class TapeRuntime:
         self._pose_travel = None                       # wheel travel when the last pose was taken
         self._pose_sigma = None                        # its larger spread, m
         self._pose_blind = False                       # the wheel counts were out too long since then
+        self._blind_t = 0.0                            # ... at this time: only a later pose ends it
         self._no_counts_since = None
         self.ready_state = None                        # LocalizationState, as last reported
         self._map_key = self._map_fix = None           # map_fix(): worked out once per pose
@@ -132,7 +133,8 @@ class TapeRuntime:
             self._abort_forks()
         if travel is None:
             self._no_counts_since = t if self._no_counts_since is None else self._no_counts_since
-            self._pose_blind |= t - self._no_counts_since > POSE_BLIND_S
+            if t - self._no_counts_since > POSE_BLIND_S:
+                self.pose_blind()
             return
         self._no_counts_since = None
         self.travel = travel
@@ -208,7 +210,8 @@ class TapeRuntime:
         then = self._odom.at(stamp)
         self._pose_travel = then if then is not None else self.travel
         self._pose_sigma = math.sqrt(max(cov_xx, cov_yy, 0.0))
-        self._pose_blind = False
+        if stamp > self._blind_t:
+            self._pose_blind = False
         if self.recorder is not None:
             self.recorder.pose(stamp, x, y)
         if self.loc is None:
@@ -217,6 +220,10 @@ class TapeRuntime:
         c, s = math.cos(h), math.sin(h)
         var = cov_xx * c * c + 2 * cov_xy * c * s + cov_yy * s * s
         return self.loc.correct(t, stamp, x, y, var)
+
+    def pose_blind(self):
+        """The AGV moved while the wheel counts were out: the last AMCL pose is not where it stands."""
+        self._pose_blind, self._blind_t = True, self.t or 0.0
 
     def readiness(self, t, state, reason=""):
         self.ready_t, self.ready_state = t, state

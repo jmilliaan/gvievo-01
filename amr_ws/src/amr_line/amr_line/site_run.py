@@ -183,6 +183,7 @@ class SiteRun(TapeRun):
         self.trolley = None                         # station calling: the lidar's word; None = off
         self.phase = "out"
         self._next = 0                              # route.events cursor
+        self._attach_seen = False                   # ATT was reached before a reseat put it ahead again
         self._skip = set()                          # event indices I am at put behind the AGV (reseat)
         self._ceiling = self.cruise
         self.high_why = ""                          # why not HIGH inside a zone, for the log
@@ -351,7 +352,8 @@ class SiteRun(TapeRun):
 
     def attach_reached(self):
         """Has the trip arrived at its attach stop once? From then on a trolley may be on."""
-        return any(e["kind"] == "stop" and e["role"] == "attach" for e in self.route.events[:self._next])
+        return self._attach_seen or any(e["kind"] == "stop" and e["role"] == "attach"
+                                        for e in self.route.events[:self._next])
 
     def zone_granted(self, z):
         return bool(self.zc is not None and z["rid"] and self.zc.granted(z["rid"]))
@@ -361,6 +363,7 @@ class SiteRun(TapeRun):
         if driven up to it. Nothing is served: a stop the AGV stands at is met again (its measured stop
         snaps there) and its Start serves it. Half-done orders, fork watches, a stop or a U-turn in
         progress are dropped; the phase follows S against the U-turn."""
+        self._attach_seen = self.attach_reached()
         r = self.route
         u = r.uturn
         self.phase = "back" if (u is not None and S > u["S"] + STOP_SNAP_M) else "out"

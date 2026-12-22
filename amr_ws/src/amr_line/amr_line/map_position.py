@@ -119,11 +119,12 @@ def where(route, trip_stops, S):
     return f"{S:.1f} m, at {ahead['id']}" if left < 0.2 else f"{S:.1f} m, {left:.1f} m before {ahead['id']}"
 
 
-def _home(route, trip, reached, trolley, S_start, S_end):
+def _home(route, trip, reached, trolley, S_start, S_end, zones=()):
     """HOME, met at both ends: nothing picked up starts the trip again, all served finishes it (owner)."""
     if S_end is not None and not trip.missed():
         return Choice("go", "HOME: all stops are done, Start ends the trip there", min(S_end, route.S_end))
-    if S_start is not None and not reached and not trip.served and trolley != "present":
+    if S_start is not None and not reached and not trip.served and trolley != "present" \
+            and not any(z["done"] for z in zones):      # a zone given back is not asked for again
         return Choice("go", "HOME: nothing picked up yet, the trip starts again", S_start)
     return Choice("end", "HOME with the trip half done: Start ends the trip")
 
@@ -138,7 +139,7 @@ def choose(fix, route, trip, *, reached, back, zones=(), granted=lambda z: False
     S_start = next((S for S, _d in fix.places if abs(S - route.S_start) <= HOME_START_M), None)
     S_end = next((S for S, _d in fix.places if abs(S - route.S_end) <= HOME_START_M), None)
     if S_start is not None or S_end is not None:
-        return _home(route, trip, reached, trolley, S_start, S_end)
+        return _home(route, trip, reached, trolley, S_start, S_end, zones)
     if len(fix.places) > 1:
         at = " or ".join(f"{S:.1f} m" for S, _d in fix.places)
         return Choice("no", f"the map fits more than one place of the trip ({at})")
