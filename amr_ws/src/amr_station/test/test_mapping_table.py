@@ -109,7 +109,7 @@ def test_an_abort_is_row_5():
     w.order(ORDER_ID)
     assert w.until(lambda: w.job.state == lj.RUNNING, 2.0)
     w.drive(0.5)
-    # trip recovery (2026-12-09): MANUAL holds the trip; End trip (or Reset held 3 s) aborts it
+    # trip recovery (2026-12-09): MANUAL holds the trip; End trip (or Reset held 2 s) aborts it
     assert w.job.end_trip("test")[0]
     w.tick()
     assert call_state(body(w), ORDER_ID, True) == "Aborted"

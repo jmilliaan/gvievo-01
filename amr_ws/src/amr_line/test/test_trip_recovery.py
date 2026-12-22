@@ -94,6 +94,16 @@ def test_manual_holds_the_trip_and_a_short_jog_resumes_on_start():
     assert w.job.trip is not None
 
 
+def test_end_trip_works_during_a_manual_spell_also_when_the_position_is_needed():
+    w = to_manual(trip_world())
+    w.move(2.5)
+    w.tick(panel_auto=False)
+    ok, msg = w.job.end_trip("test")
+    assert ok and w.job.state == lj.IDLE and w.job.trip is None, msg
+    w.tick(panel_auto=False)
+    assert w.job.state == lj.IDLE
+
+
 def test_a_long_jog_needs_i_am_at():
     w = to_manual(trip_world())
     w.move(2.5)
@@ -268,27 +278,38 @@ def test_reseat_past_the_u_turn_is_the_return_leg_and_skips_what_is_behind():
 
 # ---- the panel's End trip -----------------------------------------------------------------------
 
-def test_end_press_fires_once_after_three_seconds_of_reset_under_auto():
+def test_end_press_fires_once_after_two_seconds_of_reset():
     p = end_combo.EndPress()
-    assert not p.tick(0.0, True, True, False, True, True)
-    assert not p.tick(2.9, True, True, False, True, False)
-    assert p.tick(3.0, True, True, False, True, False)
-    assert not p.tick(4.0, True, True, False, True, False), "once per hold"
-    assert not p.tick(4.1, True, True, False, False, False)
+    assert not p.tick(0.0, True, False, True, True)
+    assert not p.tick(1.9, True, False, True, False)
+    assert p.tick(2.0, True, False, True, False)
+    assert not p.tick(4.0, True, False, True, False), "once per hold"
+    assert not p.tick(4.1, True, False, False, False)
 
 
-@pytest.mark.parametrize("valid, auto, start_held",
-                         [(False, True, False), (True, False, False), (True, True, True)])
-def test_end_press_needs_a_valid_auto_panel_and_reset_alone(valid, auto, start_held):
+@pytest.mark.parametrize("valid, start_held", [(False, False), (True, True)])
+def test_end_press_needs_a_valid_panel_and_reset_alone(valid, start_held):
     p = end_combo.EndPress()
-    p.tick(0.0, valid, auto, start_held, True, True)
-    assert not p.tick(5.0, valid, auto, start_held, True, False)
+    p.tick(0.0, valid, start_held, True, True)
+    assert not p.tick(5.0, valid, start_held, True, False)
+
+
+@pytest.mark.parametrize("reset_first", [True, False])
+def test_at_home_never_ends_a_trip_even_with_start_let_go_first(reset_first):
+    p = end_combo.EndPress()
+    p.tick(0.0, True, not reset_first, True, True)      # Reset goes down
+    p.tick(0.5, True, True, True, False)                # Start with it: At home
+    p.tick(1.0, True, False, True, False)               # Start up, Reset still down
+    assert not p.tick(9.0, True, False, True, False)
+    p.tick(9.1, True, False, False, False)
+    p.tick(9.2, True, False, True, True)                # a new press counts
+    assert p.tick(11.2, True, False, True, False)
 
 
 def test_a_reset_held_since_before_the_baseline_never_fires():
     p = end_combo.EndPress()
-    assert not p.tick(0.0, True, True, False, True, False)      # held, no edge
-    assert not p.tick(10.0, True, True, False, True, False)
+    assert not p.tick(0.0, True, False, True, False)      # held, no edge
+    assert not p.tick(10.0, True, False, True, False)
 
 
 # ---- TapeRuntime.relocate: the AMCL cross-check (store-free) ------------------------------------

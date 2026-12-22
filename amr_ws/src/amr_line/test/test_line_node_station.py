@@ -172,6 +172,24 @@ def test_at_home_arms_the_check_and_a_recovery_keeps_the_locator_and_baseline(no
     assert node.job._home_base == base and vars(node.tapeloc) == {}
 
 
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("node", [True], indirect=True)
+def test_reset_held_alone_ends_the_trip_in_auto_and_manual(node, auto):
+    """Owner, 2026-12-22: 2 s, and under MANUAL too. Start with it (At home) never does."""
+    from amr_line import end_combo
+
+    asked = []
+    node._end_trip = asked.append
+    node._end_press = end_combo.EndPress(hold_s=0.0)
+    _buttons(node, auto, True, True, reset_edge=True)
+    _buttons(node, auto, False, True)
+    assert not asked, "Start was held with it"
+    _buttons(node, auto, False, False)
+    _buttons(node, auto, False, True, reset_edge=True)
+    _buttons(node, auto, False, True)
+    assert asked == ["panel: Reset held 2 s"]
+
+
 @pytest.mark.parametrize("node", [True], indirect=True)
 def test_a_pose_from_mapping_is_never_auto_confirmed(node):
     from amr_line import position_confirm as pc
