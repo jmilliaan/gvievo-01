@@ -91,3 +91,41 @@ def test_driven_past_home_or_restarted_amcl_counts_again():
     drive(w, 97.0)
     w.rt._restart(97.0, 0.03)
     assert not w.rt.loc.anchored
+
+
+def move(w, to, seen=lambda x: True):
+    """Either way to the true position `to`, AMCL right; no tape where seen(x) is False."""
+    way = 1 if to > w.base + w.travel else -1
+    while (to - w.base - w.travel) * way > 1e-9:
+        w.travel += 0.01 * way
+        w.t += 0.02
+        w.rt.ready_t = w.t
+        x = w.base + w.travel
+        w.rt.tick(w.t, w.travel, (3 if FORK <= x < FORK + 0.45 else 2) if seen(x) else 0, False)
+        if round(w.t / 0.02) % 5 == 0:
+            w.rt.amcl(w.t, w.t, x, 0.0, 0.0, 1e-4, 0.0, 1e-4)
+
+
+@pytest.mark.parametrize("into", [0.05, 0.1, 0.2, 0.3, 0.38])
+def test_put_on_the_tape_inside_the_fork_it_is_not_where_the_fork_begins(into):
+    w = world()
+    move(w, HOME, seen=lambda x: x < 93.5 or x >= FORK + into)
+    assert not w.rt.loc.anchored
+    assert w.rt.loc.S == pytest.approx(HOME, abs=0.02)
+    assert any("of single tape before it" in tx for _lv, tx in w.rt.drain_events())
+
+
+def test_backed_into_the_fork_from_beyond_it_is_not_its_begin_either():
+    w = world()
+    move(w, 95.0, seen=lambda x: x >= FORK + 0.6)       # onto the tape past the fork
+    move(w, FORK + 0.2)
+    move(w, HOME)
+    assert not w.rt.loc.anchored and w.rt.loc.S == pytest.approx(HOME, abs=0.02)
+
+
+def test_backed_out_before_the_fork_and_on_again_it_counts():
+    w = world(0.1)
+    move(w, FORK - 0.6)
+    move(w, FORK - 0.9)
+    move(w, HOME)
+    assert w.rt.loc.anchored and w.rt.loc.S == pytest.approx(HOME, abs=0.02)

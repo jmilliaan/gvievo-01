@@ -38,6 +38,8 @@ REACQUIRE_AGREE_M = 0.05
 # matched where the AGV stood to 1.4 cm (1 sd, worst 2.7); the locator, on AMCL, was up to 22 cm off.
 HOME_FORK_MAX_M = 10.0            # farther from HOME than this, the wheels are no better than AMCL
 HOME_FORK_GATE_M = 0.40           # a fork that began farther from the taught one is not trusted
+HOME_FORK_LEAD_M = 0.5            # single tape driven right before it, else it did not begin there: the
+                                  # AGV was put on the tape inside the fork (arrivals to 21 Dec: 3.4 m or more)
 HOME_FORK_SIGMA_M = 0.02
 HOME_FORK_K_ODO = 0.002           # sigma growth per metre from the fork on
 HOME_FORK_PAST_M = 0.5            # this far past HOME, or back before the fork: AMCL counts again
@@ -387,10 +389,11 @@ class TapeLocator:
         self._measure(best["S"] - S_e, best["sigma"])
         return "resync", best
 
-    def home_fork(self, start_travel, end_travel):
+    def home_fork(self, start_travel, end_travel, lead):
         """The last fork before HOME, taken where it BEGAN: (what, S correction in m). "anchor": S is
         set from it, and the wheels alone carry it to HOME. "refused": it began too far from the taught
-        fork, S and AMCL go on as before. "": not that fork. Its end is no reference: the pivot onto
+        fork, or with less than HOME_FORK_LEAD_M of single tape before it (`lead`): S and AMCL go on as
+        before. "": not that fork. Its end is no reference: the pivot onto
         the bay's tape moves it by up to 0.6 m."""
         n = self._home_fork
         if n is None or not self.started or self.lost or self.anchored or end_travel <= start_travel:
@@ -400,6 +403,8 @@ class TapeLocator:
             # Ending past the taught fork, it still was this one, only seen too early (a ghost track).
             S_e = self.S - (self.travel - end_travel)
             return ("refused" if 0.0 <= S_e - n["S_fork"] <= 1.0 else ""), off
+        if lead < HOME_FORK_LEAD_M:
+            return "no lead", off
         self.S += off
         self.sigma = HOME_FORK_SIGMA_M
         self.anchored = n["id"]

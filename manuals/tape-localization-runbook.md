@@ -487,4 +487,6 @@ reaches motion, so switching it off changes nothing about how the AGV drives.
   did not grow with laps. Wheel travel from the fork's first reading matched the real stop to 1.4 cm (1 sd).
 - **In the log:** `position set at J-SPLIT: +12 cm`. `the last fork before HOME began ... not used`
   means the fork began over 0.40 m from the taught point; the stop is then on AMCL, as before.
+  `came onto the last fork before HOME with only ... of single tape` means the same for an AGV put
+  back on the tape inside the fork, or backed into it (under 0.5 m of single tape before the fork).
 - **Off:** set it false in the profile, or remove it (off when absent), and restart the service.
