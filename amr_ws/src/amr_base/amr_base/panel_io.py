@@ -23,7 +23,7 @@ Policy that lives here, and nowhere else on the ROS side:
     config.HORN_HOLD_S, so a dead node drops it on the next DIO scan. Nothing gates
     on them; a horn that failed cannot stop a move (README, safety model). The
     legacy setpoint-following horn.* engine is retired (lean plan D16, 2026-11-16).
-  * Start hold (panel.start_hold_s, owner 2026-12-09, 0.3 s 2026-12-16): a Start edge is published only
+  * Start hold (panel.start_hold_s, owner 2026-12-09; agv-02 0.2 s 2026-12-22): a Start edge is published only
     once Start has stayed pressed that long after its debounced rising edge. Released, an invalid
     image, or Reset or any other input changing before then drops the press: the operator presses
     again. start_held stays the level (the At home combination times that). Only removes authority.

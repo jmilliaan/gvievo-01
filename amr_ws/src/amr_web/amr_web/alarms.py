@@ -418,7 +418,7 @@ LINE_STALE_S = 3.0      # LineState comes at 1 Hz: older than this, it may descr
 LOCALIZE_STEPS = (
     "Turn the selector to MANUAL.",
     "Drive the vehicle to HOME.",
-    "Hold the yellow RESET and the green START together for 0.5 s.",
+    "Hold the yellow RESET and the green START together for 0.3 s.",
 )
 # The front panel's buttons by place (documentation/operation-manual/images/IMG-04-02.svg): left recess
 # RESET over START, right recess E-STOP over the MANUAL/AUTO selector. The Home page draws them.

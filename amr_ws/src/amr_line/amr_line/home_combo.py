@@ -16,7 +16,7 @@ It decides nothing about motion: the caller makes the At home request, which the
 in a job that is running, with wheels moving, or under AUTO with station calling on.
 """
 
-HOLD_S = 0.5      # owner, 2026-12-16 (was 1.0)
+HOLD_S = 0.3      # owner, 2026-12-22 (was 0.5, 1.0)
 
 
 class HomeCombo:

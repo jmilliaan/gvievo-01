@@ -1270,9 +1270,9 @@ def _validate(ns):
     # box. Such a coincidence is held back this long before it is believed (0 disables).
     check(0.0 <= g("PANEL_COINCIDENCE_HOLD_S") <= 5.0,
           "panel.coincidence_hold_s must be in 0..5 s")
-    # Above 2 s it passes the Reset-held-2 s End trip and operators stop trusting the button.
-    check(0.0 <= g("PANEL_START_HOLD_S") <= 2.0,
-          "panel.start_hold_s must be in 0..2 s")
+    # Above 1.2 s it passes the Reset-held-1.2 s End trip and operators stop trusting the button.
+    check(0.0 <= g("PANEL_START_HOLD_S") <= 1.2,
+          "panel.start_hold_s must be in 0..1.2 s")
     # The panel is read out of the DI image; without the scan there is nothing
     # to read, and the buttons would be silently dead.
     check(not g("PANEL_ENABLED") or g("DIO_ENABLED"),

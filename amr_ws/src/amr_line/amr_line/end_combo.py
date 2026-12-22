@@ -1,5 +1,5 @@
 """End trip from the panel: Reset alone held END_HOLD_S, selector AUTO or MANUAL
-(manuals/trip-recovery-plan.md D2, owner 2026-12-09; 2 s and MANUAL too: owner 2026-12-22). Pure and
+(manuals/trip-recovery-plan.md D2, owner 2026-12-09; 1.2 s and MANUAL too: owner 2026-12-22). Pure and
 clock-fed: monotonic seconds in, one "fire" out per hold.
 
 A short Reset during a trip holds it and keeps it (job._reset_keeps_trip). Holding the same button on
@@ -16,7 +16,7 @@ It decides nothing about motion: the caller asks the job to end the trip, which 
 trip under way. Ending a trip only stops things.
 """
 
-END_HOLD_S = 2.0
+END_HOLD_S = 1.2
 
 
 class EndPress:
