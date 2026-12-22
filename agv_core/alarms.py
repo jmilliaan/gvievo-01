@@ -441,15 +441,19 @@ def _rows() -> tuple[Alarm, ...]:
           "journalctl -u agv-wifi-reconnect."),
         a("REAR_SCANNER_SILENT", WARN, "auto", "No data from the rear scanner",
           "Call maintenance.",
-          "trolley_node or rear_field_node saw no usable /rear/scan (rear.stale_s, rear.field_stale_s): silent, "
-          "malformed, repeated, or not covering the field's angles. The scanner is daisy chained behind the "
-          "DIO module on agv-01. The trolley state goes UNKNOWN, the rear field reads occupied. The stop "
-          "path is the FX3, not this."),
-        a("REAR_FIELD_OCCUPIED", WARN, "auto", "Something is close behind the vehicle",
-          "Look behind and beside the trolley. The vehicle does not stop for this.",
-          "rear_field_node: beams inside the rear software field in AUTO while moving (rear-lidar-brief). "
-          "Warning only (rear.field_reaction), not a safety function. /amr/rear/field and the event text "
-          "give the field (straight or turning), direction, distance and the estimated hitch angle."),
+          "trolley_node saw no /rear/scan within rear.stale_s, a malformed scan, or a repeated scan counter. "
+          "The state goes UNKNOWN and needs a full debounce to leave. The stop path is the FX3, not this."),
+        a("REAR_FIELD_STOP", WARN, "auto", "Stopped: something is beside or behind the AGV",
+          "Clear the area beside and behind the AGV. It goes on by itself, after the warning horn. If a trolley "
+          "wheel is in the way, turn to MANUAL, drive clear, then AUTO and Start.",
+          "Line hold cause 'rear_field' (rear.field_check stop): /amr/rear/field reads occupied, or its data is "
+          "missing; it waits for the field that caused the stop. A software check of Ethernet scan data with no "
+          "PL (amr_base.rear_fields), never the safety "
+          "stop. An E-stop or MANUAL during it needs Start."),
+        a("REAR_FIELD_OCCUPIED", WARN, "auto", "Something is beside or behind the AGV",
+          "Look beside and behind the AGV. It does not stop for this.",
+          "rear.field_check warn: /amr/rear/field reads occupied, or its data is missing, on a running trip. "
+          "Trial of the rear fields; the trip log's `rear` rows have every change."),
         a("AT_STATION", INFO, "start_button", "Parked at a station",
           "Press Start when the station work is done; it moves after the start delay.",
           "A trip's machine stop (position engine): a measured stop over stop_distance_m, then a "
@@ -716,6 +720,7 @@ HOLD_CODES = {
     "payload": "PAYLOAD_UNCONFIRMED",
     "trolley": "TROLLEY_AT_PIVOT",
     "traffic": "ZONE_WAIT",  # contract v1.6 section 13
+    "rear_field": "REAR_FIELD_STOP",
     # trip recovery (manuals/trip-recovery-plan.md, 2026-12-09)
     "operator": "TRIP_HELD_RESET",
     "manual": "TRIP_HELD_MANUAL",

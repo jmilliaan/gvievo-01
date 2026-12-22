@@ -1,26 +1,24 @@
-# sick_safetyscanners2 parameters for the REAR nanoScan3 (station call plan P4). Not fitted yet.
+# sick_safetyscanners2 parameters for the REAR nanoScan3 (station call plan P4). Connected on both AGVs 2026-12-22.
 # Its own node key: the key in nanoscan3.yaml would not match this renamed, namespaced node.
 #
 # Addresses: sensor_ip, host_ip and host_udp_port come from the profile (rear.sensor_ip, rear.host_ip,
 # rear.port; WP-P10, 2026-11-16): rear_scanner.launch.py passes them after this file, so the values
-# below are only defaults. On agv-01 (2026-12-22) the scanner
-# is daisy chained behind the DIO module on enp2s0, so it is on 192.168.1.x, not the front unit's subnet.
+# below are only defaults. On both AGVs it is chained through the DIO module on enp2s0 (192.168.1.x).
 # As for the front unit, this is the data output only; Safety Designer stays humans-only.
 /rear/sick_safetyscanners2_rear_node:
   ros__parameters:
     frame_id: "rear_laser_frame"
-    sensor_ip: "192.168.1.11"        # behind the DIO module (enp2s0), daisy chained
-    host_ip: "192.168.1.10"          # enp2s0
+    sensor_ip: "192.168.1.11"
+    host_ip: "192.168.1.10"
     interface_ip: "0.0.0.0"
     host_udp_port: 6061              # never the front unit's 6060
     channel: 0
     channel_enabled: true
     skip: 1                          # ~17 Hz, as the front (CPU)
     expected_frequency: 17.0         # the driver's rate diagnostic, matching skip 1
-    # The study's usable beams, +/-104.93 deg (rear-lidar-brief), plus a little: past them is the AGV's
-    # own rear wall. rear_field_node reads "data lost" if the scan does not cover them all.
-    angle_start: -1.835
-    angle_end: 1.835
+    # +/-105.4 deg: the study fields (profiles/rear) use +/-104.9; beyond it is the AGV's own rear wall.
+    angle_start: -1.84
+    angle_end: 1.84
     time_offset: 0.0
     general_system_state: true
     derived_settings: true

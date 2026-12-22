@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from agv_core import alarms as cat
-from agv_core import health
+from agv_core import health, scanner_config
 from agv_core import position_status as pos
 
 from amr_base import drive_state, hold_policy, scanner_health
@@ -213,6 +213,10 @@ def standing(state: dict[str, Any]) -> list[dict]:
     if line and line.get("code"):
         add(line["code"], line.get("message", ""))
 
+    rear_field = state.get("rear_field")
+    if rear_field and rear_field.get("occupied") and line and line.get("state_name") == "RUNNING":
+        add("REAR_FIELD_OCCUPIED", rear_field.get("detail") or "the rear lidar's field is occupied")
+
     # The scanner is the one failure nothing else reports: its driver is an optional
     # launch member, so an unplugged sensor kills mapping, navigation and localisation
     # while the supervisor still says IDLE and the drives still jog (vehicle, 2026-09-22 -
@@ -226,24 +230,13 @@ def standing(state: dict[str, Any]) -> list[dict]:
             add("SCANNER_STALE", f"last scan {scan_age:.0f} s ago")
     # The scanners' own diagnosis (WP-E4): why a field reads violated. Only on a fresh scan: after
     # a data loss the driver's State keeps its last values (scanner_health).
-    rear_on = state.get("rear_source") == "scanner"
+    rear_on = scanner_config.rear_fitted(state.get("rear_source"))
     trolley = state.get("trolley") or {}
     fresh = {"front": scan_age is not None and scan_age <= SCAN_STALE_S,
              "rear": bool(trolley) and trolley.get("state_name", "UNKNOWN") != "UNKNOWN"}
     for code, detail in scanner_health.rows(state.get("diagnostics") or {}, rear_scanner=rear_on,
                                             scan_fresh=fresh, overview=state.get("scanner_overview")):
         add(code, detail)
-
-    # The rear software field (rear.field_reaction warn). It never holds the vehicle.
-    if state.get("rear_field_on") and (state.get("up_s") or 0.0) > SCAN_GRACE_S:
-        rear = state.get("rear_field")
-        if rear is None or (rear.get("age_s") or 0.0) > SCAN_STALE_S:
-            add("REAR_SCANNER_SILENT", "the rear field monitor is not reporting")
-        elif not rear.get("data_ok") and not rear_on:  # else trolley_node's health row says it
-            add("REAR_SCANNER_SILENT", rear.get("detail", ""))
-        elif rear.get("warning"):
-            near = f", {rear['nearest_m']} m" if rear.get("nearest_m") is not None else ""
-            add("REAR_FIELD_OCCUPIED", f"{rear.get('case')} field{near}")
 
     # Device health (WP-H1): one row per lost or degraded link, a shared cable as one row
     # (agv_core.health.standing). None: nothing publishes DeviceHealth (not rebuilt, a sim).
@@ -637,6 +630,9 @@ def trip_view(state: dict[str, Any], rows: list[dict], tile: dict, start_hold_s:
         return view("field", TILE_WARN, "ADA HALANGAN", f"Menuju {' + '.join(names)}" if names else "",
                     "Jauhkan orang atau barang dari jalur AGV.", note="AGV akan jalan sendiri.",
                     uturn="" if stopped else turn, caution=bool(turn) and not stopped)
+    if name == "HOLD" and cause == "rear_field":
+        return view("field", TILE_WARN, "ADA HALANGAN", title="Jauhkan orang atau barang dari samping dan belakang AGV.",
+                    note="AGV akan jalan sendiri.")
     if name == "HOLD" and cause == "traffic":
         return view("traffic", TILE_WARN, ["MENUNGGU", "AGV LAIN"], title="Jangan tekan apa pun.",
                     note="AGV akan jalan sendiri.")

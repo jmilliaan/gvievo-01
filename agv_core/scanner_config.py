@@ -16,6 +16,15 @@ _CONSTS = {
     REAR: ("REAR_SENSOR_IP", "REAR_HOST_IP", "REAR_PORT"),
 }
 
+# rear.source -> the topic trolley_node publishes on. The trip logic (line_follow_node) reads only
+# /amr/rear/trolley, so "monitor" reads the rear lidar without any say in a trip (2026-12-22).
+REAR_TOPICS = {"scanner": "/amr/rear/trolley", "monitor": "/amr/rear/trolley_monitor"}
+
+
+def rear_fitted(source: str) -> bool:
+    """The rear lidar's driver and trolley_node run: rear.source is scanner or monitor."""
+    return source in REAR_TOPICS
+
 
 def scanner_driver_params(section) -> dict:
     """A profile scanner block (lidar.* or rear.*: sensor_ip, host_ip, port) -> the

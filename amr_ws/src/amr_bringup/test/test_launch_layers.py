@@ -34,7 +34,7 @@ BASE_EXES = {
     "robot_state_publisher",
     "event_recorder_node",  # WP-H3, real and sim
 }
-HW_EXES = {"drive_node", "panel_node", "sick_safetyscanners2_node", "rear_field_node"}  # rear: agv-01 profile
+HW_EXES = {"drive_node", "panel_node", "sick_safetyscanners2_node", "trolley_node"}  # rear lidar: agv-01
 # diff_drive_odom and imu_bias are sim only since WP-C5/C10 (2026-11-16): on the vehicle drive_node
 # publishes /odom_raw and /imu/data itself, so a second publisher there would fight it.
 SIM_EXES = {"fake_base_node", "fake_imu_node", "fake_panel_node", "scan_synth_node",
@@ -228,7 +228,7 @@ def test_off_base_launches_todays_nodes(monkeypatch):
     assert set(compose("base.launch.py", real="false")["exes"]) == SIM_EXES | BASE_EXES
     monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
     c = compose("base.launch.py", real="true")
-    assert set(c["exes"]) == (HW_EXES - {"rear_field_node"}) | BASE_EXES | {"fake_panel_node"}
+    assert set(c["exes"]) == (HW_EXES - {"trolley_node"}) | BASE_EXES | {"fake_panel_node"}
     assert "rear_scanner.launch.py" not in c["includes"]
 
 
@@ -259,16 +259,23 @@ def test_the_rear_source_follows_its_own_setting_not_the_switch(monkeypatch):
     assert c["exes"].count("robot_state_publisher") == 1
 
 
-def test_rear_monitor_is_the_driver_without_the_trolley_node(monkeypatch):
-    """rear.source monitor (2026-12-22): data to read; nothing the line job obeys is launched."""
-    from agv_core import config
+def test_rear_monitor_runs_the_driver_and_stays_out_of_the_trip_logic(monkeypatch):
+    """rear.source "monitor" (2026-12-22): the lidar is read, on a topic line_follow_node never reads."""
+    import pathlib
+
+    from agv_core import config, scanner_config
+    from amr_line import line_follow_node
+
     monkeypatch.setattr(config, "REAR_SOURCE", "monitor")
     monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
     c = compose("base.launch.py", real="true")
-    assert "rear_scanner.launch.py" in c["includes"]
-    assert "trolley_node" not in c["exes"] and "rear_field_node" in c["exes"]
-    monkeypatch.setattr(config, "REAR_FIELD_REACTION", "none")
-    assert "rear_field_node" not in compose("base.launch.py", real="true")["exes"]
+    assert "trolley_node" in c["exes"] and "rear_scanner.launch.py" in c["includes"]
+    src = pathlib.Path(line_follow_node.__file__).read_text()
+    assert '"%s"' % scanner_config.REAR_TOPICS["scanner"] in src
+    assert scanner_config.REAR_TOPICS["monitor"] not in src
+    monkeypatch.setattr(config, "REAR_SOURCE", "none")
+    c = compose("base.launch.py", real="true")
+    assert "trolley_node" not in c["exes"] and "rear_scanner.launch.py" not in c["includes"]
 
 
 def test_the_rear_scanner_stays_off_the_front_topics():
@@ -595,7 +602,7 @@ NOT_SUPERVISED = {
 # no give-up limit in Humble, so a crash loop (wrong MQTT credentials: every 5 s) shows only in
 # the role log until WP-H1's health rows report it.
 RESPAWNING_OPTIONAL = {
-    "station_bridge_node", "sick_safetyscanners2_node", "trolley_node", "rear_field_node", "imu_bias_node",
+    "station_bridge_node", "sick_safetyscanners2_node", "trolley_node", "imu_bias_node",
     "survey_move_node", "event_recorder_node",
     "robot_state_publisher",  # respawns since WP-H4 (2026-11-16): a dead rsp freezes the static TF tree
 }

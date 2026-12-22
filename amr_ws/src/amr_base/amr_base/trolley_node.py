@@ -1,7 +1,8 @@
 """trolley_node: /rear/scan, /rear/output_paths -> /amr/rear/trolley (station call plan 11.3).
+With rear.source "monitor" it publishes on /amr/rear/trolley_monitor instead, which no trip logic reads.
 
 Motion authority: none. It reports a state, and FollowJob reads it as an interlock. The decisions are
-in amr_base.trolley_detect. Launched only with rear.source "scanner". Respawning, not required.
+in amr_base.trolley_detect. Launched only with rear.source "scanner" or "monitor". Respawning, not required.
 
 Frozen scans: the driver's scan counter is on raw_data only, a big message at the scan rate. A
 real scanner never repeats 1000 float ranges bit for bit, so the bytes of `ranges` serve as the
@@ -15,13 +16,15 @@ import time
 
 from agv_core import alarms
 from agv_core import config as vehicle_config
+from agv_core import scanner_config
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 
-from amr_base import health_pub
+from amr_base import health_pub, rear_fields
 from amr_base import trolley_detect as td
 from amr_base.lean_node import LeanNode, run
 from amr_base.qos import RELIABLE_1, SENSOR_DATA
-from amr_interfaces.msg import Event, TrolleyState
+from amr_interfaces.msg import Event, RearField, TrolleyState
 
 try:
     from sick_safetyscanners2_interfaces.msg import OutputPaths
@@ -46,8 +49,18 @@ class TrolleyNode(LeanNode):
             self.get_logger().error(
                 "sick_safetyscanners2_interfaces is not installed: the rear field stays UNKNOWN"
             )
-        self._pub = self.create_publisher(TrolleyState, "/amr/rear/trolley", RELIABLE_1)
+        self._pub = self.create_publisher(
+            TrolleyState, scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE], RELIABLE_1)
         self._pub_event = self.create_publisher(Event, "/amr/events", 50)
+        # The study fields (rear.field_check, 2026-12-22): only reported here. line_follow_node decides.
+        self.fields = None
+        if vehicle_config.REAR_FIELD_CHECK != "off":
+            self.fields = rear_fields.RearFields(
+                rear_fields.Fields.load(), vehicle_config.REAR_FIELD_MIN_BEAMS, vehicle_config.REAR_FIELD_MIN_SCANS
+            )
+            self._pub_field = self.create_publisher(RearField, "/amr/rear/field", RELIABLE_1)
+            self.create_subscription(Odometry, "/odom_raw", self._on_odom, SENSOR_DATA)
+            self.create_timer(0.05, self._field_tick)
         self._silent = False
         self._last = None
         # rear_scanner row on /amr/device_health (WP-H1, 2026-11-16).
@@ -66,6 +79,24 @@ class TrolleyNode(LeanNode):
             m.range_max,
             counter=hash(r.tobytes()) if hasattr(r, "tobytes") else hash(tuple(r)),
         )
+        if self.fields is not None:
+            self.fields.scan(time.monotonic(), r, m.angle_min, m.angle_increment, m.range_min)
+
+    def _on_odom(self, m: Odometry) -> None:
+        s = m.header.stamp
+        self.fields.hitch.odom(s.sec + s.nanosec * 1e-9, m.twist.twist.linear.x, m.twist.twist.angular.z)
+
+    def _field_tick(self) -> None:
+        f = self.fields
+        m = RearField()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.occupied, m.data_ok, m.detail = f.tick(time.monotonic())
+        m.field, m.hitch_max_deg = f.field, f.hitch.max_deg()
+        a = f.active
+        m.beams, m.nearest_m, m.bearing_deg = a.beams, a.nearest, a.bearing
+        m.straight_occupied = not m.data_ok or f.read[rear_fields.STRAIGHT].occupied
+        m.turning_occupied = not m.data_ok or f.read[rear_fields.TURNING].occupied
+        self._pub_field.publish(m)
 
     def _on_paths(self, m) -> None:
         self.field.update(
@@ -97,7 +128,7 @@ class TrolleyNode(LeanNode):
             self._last = (state, rear_field)
             self.get_logger().info(f"trolley {state} rear field {rear_field} case {rear_case}: {m.detail}")
         self._health.publish(now, lambda: [health_pub.rear_row(
-            now, now - self._health_t0, self.detect, vehicle_config.REAR_SOURCE == "scanner")])
+            now, now - self._health_t0, self.detect, scanner_config.rear_fitted(vehicle_config.REAR_SOURCE))])
 
 
 def main() -> None:

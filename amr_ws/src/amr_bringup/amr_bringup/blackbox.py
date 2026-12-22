@@ -45,7 +45,7 @@ TOPICS = (
     "/amr/panel_state_ui",
     "/amr/line/order_state",  # the station call's order (WP-P6 delta 2026-11-16)
     "/amr/rear/trolley",
-    "/amr/rear/field",
+    "/amr/rear/field",  # the software rear fields (rear.field_check)
     "/output_paths",  # ~17 Hz, a few bytes: the field stop evidence
     "/diagnostics",
 )

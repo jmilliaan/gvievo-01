@@ -33,7 +33,7 @@ def test_the_catalogue_agrees_with_the_policy():
         if cause in ("pending", "traffic"):
             continue
         auto = alarms.get(code).clears_by == "auto"
-        assert auto == (cause in hp.AUTO_CAUSES), (cause, code)
+        assert auto == (cause in hp.AUTO_CAUSES + hp.WARNED_AUTO_CAUSES), (cause, code)
     for cause in hp.SAFETY_CAUSES:
         assert cause in alarms.HOLD_CODES, cause
 

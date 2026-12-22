@@ -29,7 +29,7 @@ Domain guard: real:=true needs ROS_DOMAIN_ID=10; real:=false refuses it.
 import os
 import sys
 
-from agv_core import config, paths
+from agv_core import config, paths, scanner_config
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
@@ -58,10 +58,9 @@ def _compose(context):
     supervised = cfg("supervised").perform(context).lower() == "true"
     gate = {"require_supervisor": supervised}
 
-    rear_driver = real and config.REAR_SOURCE in ("monitor", "scanner")
-    rear_trolley = real and config.REAR_SOURCE == "scanner"
+    rear_scanner = real and scanner_config.rear_fitted(config.REAR_SOURCE)
     description = {}
-    if rear_driver:
+    if rear_scanner:
         description = {"rear_lidar": "true", "rear_laser_x": str(config.REAR_LASER_X_M),
                        "rear_laser_y": str(config.REAR_LASER_Y_M), "rear_laser_z": str(config.REAR_LASER_Z_M),
                        "rear_laser_yaw": str(config.REAR_LASER_YAW_RAD)}
@@ -125,24 +124,10 @@ def _compose(context):
         )
         if cfg("lidar").perform(context).lower() == "true":
             actions.append(include("amr_bringup", "scanner.launch.py"))
-        if rear_driver:
-            # The rear lidar (station plan P4), by rear.source and not by the switch: no costmap, AMCL
-            # or mux reads it. "monitor" is the driver alone. Optional and respawning.
+        if rear_scanner:
+            # The rear lidar (station plan P4): set at P8, not by the switch. Only trolley_node reads
+            # it: no costmap, AMCL or mux. Optional and respawning.
             actions.append(include("amr_bringup", "rear_scanner.launch.py"))
-        if rear_driver and config.REAR_FIELD_REACTION != "none":
-            # The software monitoring field (rear-lidar-brief): reports only, nothing that moves reads it.
-            actions.append(
-                Node(
-                    package="amr_base",
-                    executable="rear_field_node",
-                    name="rear_field_node",
-                    output="screen",
-                    **quiet_logs(),
-                    respawn=True,
-                    respawn_delay=5.0,
-                )
-            )
-        if rear_trolley:
             actions.append(
                 Node(
                     package="amr_base",

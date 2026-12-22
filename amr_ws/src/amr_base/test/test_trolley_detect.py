@@ -180,13 +180,17 @@ def test_the_trolley_state_never_selects_a_case():
         ]
         assert "create_client" not in names, name
         publishers = [
-            c.args[1].value
+            ast.unparse(c.args[1])
             for c in ast.walk(tree)
             if isinstance(c, ast.Call)
             and isinstance(c.func, ast.Attribute)
             and c.func.attr == "create_publisher"
         ]
-        assert set(publishers) <= {"/amr/rear/trolley", "/amr/events"}, name
+        assert set(publishers) <= {"scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE]", "'/amr/events'",
+                                   "'/amr/rear/field'"}, name
+    from agv_core import scanner_config
+
+    assert set(scanner_config.REAR_TOPICS.values()) == {"/amr/rear/trolley", "/amr/rear/trolley_monitor"}
 
 
 def test_rear_field_is_unknown_when_stale():

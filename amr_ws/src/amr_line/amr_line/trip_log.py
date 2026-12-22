@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import os
 import queue
 import threading
@@ -47,6 +48,15 @@ class ForkCursor:
         out = forks[self.n:]
         self.n = len(forks)
         return out
+
+
+def finite(v):
+    """float(v), or None for None, NaN, inf or anything not a number: json.dumps would write NaN."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
 
 
 class TripLog:
@@ -235,6 +245,27 @@ def drives_csv(rows, fh):
             w.writerow(r)
 
 
+def rear_lines(rows):
+    """The rear fields on this trip (rear.field_check): how long and how often occupied while RUNNING."""
+    rear = [r for r in rows if r.get("k") == "rear"]
+    if not rear:
+        return []
+    running = [r["t"] for r in rows if r.get("k") == "tick" and r.get("job") == "RUNNING"]
+    end = running[-1] if running else rear[-1]["t"]
+    spans = []
+    for r, nxt in zip(rear, [x["t"] for x in rear[1:]] + [end]):
+        secs = sum(r["t"] <= t < nxt for t in running) * 0.02
+        spans.append((r, secs))
+    total = len(running) * 0.02
+    busy = [(r, s) for r, s in spans if not r["clear"] and s > 0]
+    straight = sum(s for r, s in spans if r.get("field") == 1)
+    lines = ["", f"rear fields: occupied {sum(s for _, s in busy):.1f} s of {total:.0f} s running, "
+                 f"{len(busy)} times; straight field {straight:.0f} s"]
+    lines += [f"  {s:6.1f} s  at {r.get('travel', 0):.1f} m  {r['why']}"
+              for r, s in sorted(busy, key=lambda x: -x[1])[:10]]
+    return lines
+
+
 def report(rows):
     """The run on a page: result, stops, forks, where AMCL disagreed, what went wrong."""
     head = next((r for r in rows if r.get("k") == "head"), {})
@@ -272,6 +303,7 @@ def report(rows):
             whys[why] = whys.get(why, 0) + 1
         lines += ["", f"inside speed zones ({len(zoned) * 0.02:.0f} s running):"]
         lines += [f"  {n * 0.02:6.1f} s  {why[:90]}" for why, n in sorted(whys.items(), key=lambda x: -x[1])]
+    lines += rear_lines(rows)
     drives = drives_summary(ticks)
     if drives:
         lines += ["", "drives while RUNNING (torque % of rated, r/min motor side, driver terms):",

@@ -23,7 +23,7 @@ import traceback
 from typing import Any
 
 import rclpy
-from agv_core import disk, health, paths, se2
+from agv_core import disk, health, paths, scanner_config, se2
 from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid
@@ -298,25 +298,21 @@ class RosAdapter(LeanNode):
                                      callback_group=g)
         except ImportError:
             self.get_logger().warn("no DeviceHealth (amr_interfaces not rebuilt): no device health rows")
-        # The rear scanner's trolley verdict (rear.source "scanner" only): is its scan usable.
+        # The rear scanner's trolley verdict (rear.source "scanner" or "monitor"): is its scan usable.
         self._rear_source = str(_cfg("REAR_SOURCE", "none"))
         self._trolley, self._trolley_t = None, 0.0
-        if self._rear_source == "scanner":
+        if scanner_config.rear_fitted(self._rear_source):
             from amr_interfaces.msg import TrolleyState  # noqa: PLC0415
 
-            self.create_subscription(TrolleyState, "/amr/rear/trolley", self._on_trolley, LATCHED,
+            self.create_subscription(TrolleyState, scanner_config.REAR_TOPICS[self._rear_source], self._on_trolley, RELIABLE_1,
                                      callback_group=g)
-        # The rear software field (rear.field_reaction), display only.
-        self._rear_field_on = self._rear_source != "none" and _cfg("REAR_FIELD_REACTION", "none") != "none"
+        # The rear study fields (rear.field_check): shown while a trip runs with one occupied.
         self._rear_field, self._rear_field_t = None, 0.0
-        if self._rear_field_on:
-            try:
-                from amr_interfaces.msg import RearFieldState  # noqa: PLC0415
+        if _cfg("REAR_FIELD_CHECK", "off") != "off":
+            from amr_interfaces.msg import RearField  # noqa: PLC0415
 
-                self.create_subscription(RearFieldState, "/amr/rear/field", self._on_rear_field, RELIABLE_1,
-                                         callback_group=g)
-            except ImportError:
-                self.get_logger().warn("no RearFieldState (amr_interfaces not rebuilt): no rear field row")
+            self.create_subscription(RearField, "/amr/rear/field", self._on_rear_field, RELIABLE_1,
+                                     callback_group=g)
         # The front scanner's status_overview (WP-E4): config_state / error_info_code, read when its
         # State appears and on each level change. Guarded: the service type or the driver may be absent.
         self._overview: dict = {}
@@ -794,10 +790,7 @@ class RosAdapter(LeanNode):
 
     def _on_rear_field(self, m) -> None:
         with self._lock:
-            self._rear_field = {"warning": bool(m.warning), "occupied": bool(m.occupied),
-                                "data_ok": bool(m.data_ok), "detail": m.detail,
-                                "case": {1: "turning", 2: "straight"}.get(m.field_case, "?"),
-                                "nearest_m": round(m.nearest_m, 2) if m.nearest_m == m.nearest_m else None}
+            self._rear_field = {"occupied": bool(m.occupied), "data_ok": bool(m.data_ok), "detail": m.detail}
             self._rear_field_t = self._now()
 
     def _ask_overview(self, now: float) -> None:
@@ -944,11 +937,10 @@ class RosAdapter(LeanNode):
                 # WP-H2: what alarms.standing() needs beyond the topics above
                 "dio_ip": _cfg("DIO_IP", ""),
                 "rear_source": self._rear_source,
+                "rear_field": (dict(self._rear_field) if self._rear_field
+                               and now - self._rear_field_t <= 2.0 else None),
                 "trolley": (dict(self._trolley, age_s=now - self._trolley_t)
                             if self._trolley and now - self._trolley_t <= 2.0 else None),
-                "rear_field_on": self._rear_field_on,
-                "rear_field": (dict(self._rear_field, age_s=now - self._rear_field_t)
-                               if self._rear_field else None),
                 # only the statuses standing() reads (scanner drivers, event recorder), not all
                 # of /diagnostics
                 "diagnostics": health_view.statuses(

@@ -355,9 +355,9 @@ station.*  (manuals/station-call-plan.md)
                   1.7 m trolleys on 0.4 m bars); how far before the zone a moving AGV asks (10 m)
 
 rear.*  (manuals/station-call-plan.md section 11)
-    The rear lidar: "none" until fitted. "monitor" launches its driver only: /rear/scan and
-    /rear/output_paths are there to read, and no trip, Start or speed depends on them. "scanner" adds
-    amr_base.trolley_node, whose state the line job obeys: only after the calibration at P8.
+    The rear lidar: "none" until fitted, "scanner" launches its driver and amr_base.trolley_node.
+    "monitor" launches the same two for reading only (2026-12-22): the reading goes to
+    /amr/rear/trolley_monitor, which no trip logic reads, so an uncalibrated zone cannot block a trip.
     It feeds no costmap, AMCL or mux. Every zone, count and time is a PLACEHOLDER until the
     calibration at P8. Trolley detection is not personnel protection: a person in the zone reads
     as a trolley. The rear safety field does that job, in hardware.
@@ -372,16 +372,12 @@ rear.*  (manuals/station-call-plan.md section 11)
       present_s, absent_s how long a raw reading must hold before the state changes
       stale_s             no scan this long = UNKNOWN. At most freshness.field_s
       max_invalid_ratio   more than this share of the zone's beams invalid = UNKNOWN
-      field_reaction      the software field of rear-lidar-brief: "none" = not evaluated, "warn" =
-                          amr_base.rear_field_node reports it (HMI, events). Slow and stop are not
-                          built and are refused. Not a safety function
-      field_straight      "straight_trimmed" (about 100 mm to every trolley wheel) or "straight"
-      field_leave_deg     straight -> turning at this hitch angle; above 3, at most 5 (the study)
-      field_min_beams, field_on_scans, field_off_s  neighbouring beams inside, for so many scans =
-                          occupied; so long without = clear
-      field_stale_s       no rear scan this long = occupied, data lost
-      hitch_reset_stop_s  standing this long makes the hitch angle unknown (= turning field)
-      laser_*             the rear scanner's pose in base_link (agv-01: from the study's CAD)
+      laser_*             the rear scanner's pose in base_link (MEASURE at P8)
+      field_check         the study fields (profiles/rear, amr_base.rear_fields) in AUTO on the LINE
+                          layer: off, warn (alarm and trip log only) or stop (hold `rear_field`, goes on by
+                          itself after the horn once clear). A software check with no PL, never
+                          personnel protection. Optional, off when absent
+      field_min_beams, field_min_scans  neighbouring beams inside, for this many scans = occupied
       sensor_ip, host_ip, port  the rear driver's addresses (scanner_config.scanner_driver_params,
                           WP-P10). PLACEHOLDERS until the rear is fitted: the owner picks them
                           with the switch or NIC it needs. port is never lidar.port, and the
@@ -719,18 +715,14 @@ _SCHEMA = {
         "absent_s":           ("REAR_ABSENT_S", float),
         "stale_s":            ("REAR_STALE_S", float),
         "max_invalid_ratio":  ("REAR_MAX_INVALID_RATIO", float),
-        "field_reaction":     ("REAR_FIELD_REACTION", str),
-        "field_straight":     ("REAR_FIELD_STRAIGHT", str),
-        "field_leave_deg":    ("REAR_FIELD_LEAVE_DEG", float),
-        "field_min_beams":    ("REAR_FIELD_MIN_BEAMS", int),
-        "field_on_scans":     ("REAR_FIELD_ON_SCANS", int),
-        "field_off_s":        ("REAR_FIELD_OFF_S", float),
-        "field_stale_s":      ("REAR_FIELD_STALE_S", float),
-        "hitch_reset_stop_s": ("REAR_HITCH_RESET_STOP_S", float),
         "laser_x_m":          ("REAR_LASER_X_M", float),
         "laser_y_m":          ("REAR_LASER_Y_M", float),
         "laser_z_m":          ("REAR_LASER_Z_M", float),
         "laser_yaw_rad":      ("REAR_LASER_YAW_RAD", float),
+        # The study fields read from Ethernet data (2026-12-22). Optional, see _OPTIONAL_KEYS.
+        "field_check":        ("REAR_FIELD_CHECK", str),
+        "field_min_beams":    ("REAR_FIELD_MIN_BEAMS", int),
+        "field_min_scans":    ("REAR_FIELD_MIN_SCANS", int),
     },
     "imu": {
         "enabled":        ("IMU_ENABLED", bool),
@@ -784,7 +776,8 @@ _SCHEMA = {
 _OPTIONAL_KEYS = {"station": {"no_trolley_run": False, "zone_set_id": "SITE103-TRAFFIC-1",
                              "zone_front_m": 0.6, "zone_tail_m": 4.8, "zone_lead_m": 10.0},
                  "imu": {"max_bias_deg_s": 0.3},
-                 "tape_loc": {"site_groups": [], "home_fork_anchor": False}}
+                 "tape_loc": {"site_groups": [], "home_fork_anchor": False},
+                 "rear": {"field_check": "off", "field_min_beams": 4, "field_min_scans": 2}}
 _TOP_LEVEL_SCALARS = {"profile_name": ("PROFILE_NAME", str), "tracked": ("TRACKED", bool)}
 _NULLABLE_TOP_LEVEL = {"tracked"}
 
@@ -1487,6 +1480,13 @@ def _check_rear(g, check):
     placeholders until the calibration at P8."""
     check(g("REAR_SOURCE") in ("none", "monitor", "scanner"),
           f"rear.source must be none, monitor or scanner, got {g('REAR_SOURCE')!r}")
+    check(g("REAR_FIELD_CHECK") in ("off", "warn", "stop"),
+          f"rear.field_check must be off, warn or stop, got {g('REAR_FIELD_CHECK')!r}")
+    check(g("REAR_FIELD_CHECK") == "off" or g("REAR_SOURCE") != "none",
+          "rear.field_check needs the rear lidar: rear.source monitor or scanner")
+    # A 70 mm leg is 8 beams wide at 3 m, and a scan comes every 59 ms.
+    check(1 <= g("REAR_FIELD_MIN_BEAMS") <= 8, "rear.field_min_beams must be in 1..8")
+    check(1 <= g("REAR_FIELD_MIN_SCANS") <= 5, "rear.field_min_scans must be in 1..5")
     check(0 <= g("REAR_FIELD_OUTPUT_INDEX") <= 7, "rear.field_output_index must be in 0..7")
     check(g("REAR_NO_TROLLEY_CASE") == -1 or g("REAR_NO_TROLLEY_CASE") > 0,
           "rear.no_trolley_case must be -1 (not set) or above 0: the driver reports 0 for no case data")
@@ -1500,21 +1500,6 @@ def _check_rear(g, check):
     check(g("REAR_STALE_S") <= g("FRESH_FIELD_S"),
           f"rear.stale_s ({g('REAR_STALE_S')} s) must not exceed freshness.field_s ({g('FRESH_FIELD_S')} s)")
     check(0.0 < g("REAR_MAX_INVALID_RATIO") <= 1.0, "rear.max_invalid_ratio must be in (0, 1]")
-    check(g("REAR_FIELD_REACTION") in ("none", "warn"),
-          f"rear.field_reaction must be none or warn (slow and stop are not built), "
-          f"got {g('REAR_FIELD_REACTION')!r}")
-    check(g("REAR_FIELD_REACTION") == "none" or g("REAR_SOURCE") != "none",
-          "rear.field_reaction needs rear.source monitor or scanner")
-    check(g("REAR_FIELD_STRAIGHT") in ("straight_trimmed", "straight"),
-          f"rear.field_straight must be straight_trimmed or straight, got {g('REAR_FIELD_STRAIGHT')!r}")
-    check(3.0 < g("REAR_FIELD_LEAVE_DEG") <= 5.0, "rear.field_leave_deg must be above 3 and at most 5")
-    check(1 <= g("REAR_FIELD_MIN_BEAMS") <= 8,
-          "rear.field_min_beams must be in 1..8: a 70 mm leg at 3 m is 8 beams")
-    check(1 <= g("REAR_FIELD_ON_SCANS") <= 10, "rear.field_on_scans must be in 1..10")
-    check(g("REAR_FIELD_OFF_S") > 0, "rear.field_off_s must be above 0")
-    check(0 < g("REAR_FIELD_STALE_S") <= g("REAR_STALE_S"),
-          "rear.field_stale_s must be above 0 and at most rear.stale_s")
-    check(g("REAR_HITCH_RESET_STOP_S") > 0, "rear.hitch_reset_stop_s must be above 0")
     # The rear driver's addresses (WP-P10): placeholders while rear.source is none, still checked.
     for key in ("host_ip", "sensor_ip"):
         check(_ipv4(g(f"REAR_{key.upper()}")),

@@ -1,5 +1,3 @@
-from glob import glob
-
 from setuptools import setup
 
 package_name = "amr_base"
@@ -11,7 +9,6 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/" + package_name + "/config", glob("config/*.json")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -27,7 +24,6 @@ setup(
             "drive_node = amr_base.drive_node:main",
             "panel_node = amr_base.panel_node:main",
             "trolley_node = amr_base.trolley_node:main",
-            "rear_field_node = amr_base.rear_field_node:main",
             "commissioning_node = amr_base.commissioning_node:main",
             "event_recorder_node = amr_base.event_recorder_node:main",
         ],
