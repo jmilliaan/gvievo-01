@@ -6,7 +6,7 @@
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const INK = {
   paper: cssVar('--paper'), rule: cssVar('--rule'), ink3: cssVar('--ink-3'), accent: cssVar('--accent'),
-  route: cssVar('--accent-2'), pose: cssVar('--ok'), scan: cssVar('--stop'), turn: cssVar('--hazard-ink'),
+  route: cssVar('--accent-2'), pose: cssVar('--ok'), scan: cssVar('--stop'), rear: cssVar('--accent'), turn: cssVar('--hazard-ink'),
   preview: cssVar('--hazard'), stop: cssVar('--stop'),
 };
 // hex token + alpha 0..1 -> #rrggbbaa (tokens are #RRGGBB)

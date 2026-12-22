@@ -355,6 +355,7 @@ class RosAdapter(LeanNode):
         self._display_since = 0.0
         self._display_t: float | None = None  # last display sample, monotonic
         self._live_group = g
+        self._rear_mount = tuple(float(_cfg(f"REAR_LASER_{k}", 0.0)) for k in ("X_M", "Y_M", "YAW_RAD"))
         self.live.on_want = self.create_guard_condition(self._live_reconcile, callback_group=g).trigger
         # Both run only while a page wants the live view (WP-C12): the guard condition above
         # starts them, _live_reconcile stops them when the demand lapses. The generation is
@@ -468,6 +469,38 @@ class RosAdapter(LeanNode):
             pass
         return "odom"
 
+    # Class defaults: a vehicle without the rear lidar, and __new__ tests.
+    _rear_source = "none"
+    _rear_sub = None
+    _rear_seen_t = 0.0
+
+    def _live_rear(self, wanted: bool) -> None:
+        """Subscribe or drop /rear/scan, on this executor thread only."""
+        if wanted and self._rear_sub is None and scanner_config.rear_fitted(self._rear_source):
+            self._rear_sub = self.create_subscription(
+                LaserScan, "/rear/scan", self._on_rear_scan,
+                QoSProfile(depth=1, reliability=QoSReliabilityPolicy.BEST_EFFORT), callback_group=self._live_group)
+        elif not wanted and self._rear_sub is not None:
+            self.destroy_subscription(self._rear_sub)
+            self._rear_sub = None
+
+    def _on_rear_scan(self, m: LaserScan) -> None:
+        now = time.monotonic()
+        if now - self._rear_seen_t < SCAN_PERIOD_S:
+            return
+        self._rear_seen_t = now
+        x, y, yaw = self._rear_mount
+        self.live.set_rear(live.scan_points(m.ranges, m.angle_min, m.angle_increment, m.range_min, m.range_max,
+                                            x, y, yaw), self._stamp_age(m.header.stamp))
+
+    def rear_outlines(self) -> dict:
+        """The rear software fields' outlines for the map page; {} without rear.field_check."""
+        if _cfg("REAR_FIELD_CHECK", "off") == "off":
+            return {}
+        from amr_base import rear_fields  # noqa: PLC0415
+
+        return live.rear_outlines(rear_fields.Fields.load(), *self._rear_mount)
+
     def _live_reconcile(self) -> None:
         """While a page wants the live view: the 5 Hz display topics when a node publishes
         them, else (or while they are stale) raw /tf and /scan (live.live_sources). Everything
@@ -495,6 +528,7 @@ class RosAdapter(LeanNode):
             self._display_subs = None
             self.get_logger().info("live view: display topics dropped")
         self._live_raw(want_raw)
+        self._live_rear(wanted)
         if not wanted:
             self.live.clear_live()
         if wanted == self._live_tick.is_canceled():
@@ -790,7 +824,8 @@ class RosAdapter(LeanNode):
 
     def _on_rear_field(self, m) -> None:
         with self._lock:
-            self._rear_field = {"occupied": bool(m.occupied), "data_ok": bool(m.data_ok), "detail": m.detail}
+            self._rear_field = {"occupied": bool(m.occupied), "data_ok": bool(m.data_ok), "detail": m.detail,
+                                "field": "straight" if m.field == m.STRAIGHT else "turning"}
             self._rear_field_t = self._now()
 
     def _ask_overview(self, now: float) -> None:

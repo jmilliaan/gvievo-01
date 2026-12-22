@@ -42,6 +42,7 @@ from amr_bringup.launch_helpers import (
     QUIET_FLAG,
     default_world,
     field_source,
+    sim_rear,
     include,
     quiet_logs,
     required,
@@ -59,6 +60,7 @@ def _compose(context):
     gate = {"require_supervisor": supervised}
 
     rear_scanner = real and scanner_config.rear_fitted(config.REAR_SOURCE)
+    rear_sim = "" if real or config.REAR_FIELD_CHECK == "off" else sim_rear()
     description = {}
     if rear_scanner:
         description = {"rear_lidar": "true", "rear_laser_x": str(config.REAR_LASER_X_M),
@@ -165,7 +167,7 @@ def _compose(context):
             Node(package="amr_localization", executable="imu_bias_node", name="imu_bias", output="screen",
                  respawn=True, respawn_delay=2.0, **quiet_logs())
         )
-        if config.STATION_ENABLED:
+        if config.STATION_ENABLED and not (rear_sim and config.REAR_SOURCE == "scanner"):
             # The sim's rear lidar. Never on real:=true: there is no bypass on a vehicle.
             actions.append(
                 Node(package="amr_sim", executable="fake_trolley_node", name="fake_trolley", output="screen",
@@ -181,6 +183,12 @@ def _compose(context):
                 parameters=[{"auto": cfg("panel_auto")}],
             )
         )
+        if rear_sim:
+            # SIM ONLY, opt-in (AMR_SIM_REAR): the vehicle's own node on scan_synth's /rear/scan.
+            actions.append(
+                Node(package="amr_base", executable="trolley_node", name="trolley_node", output="screen",
+                     respawn=True, respawn_delay=5.0, **quiet_logs())
+            )
         if sim_fields():
             # SIM ONLY (WP-T2): /output_paths from scan_synth's /scan and the field rectangles, so the
             # sim exercises field stops through the real mux. Needs scan_synth:=true. Never a field
@@ -197,7 +205,8 @@ def _compose(context):
                 name="scan_synth",
                 output="screen",
                 **quiet_logs(),
-                parameters=[{"world_yaml": cfg("world_yaml"), "clutter_count": cfg("clutter_count")}],
+                parameters=[{"world_yaml": cfg("world_yaml"), "clutter_count": cfg("clutter_count"),
+                             **({"rear": True, "trolley": rear_sim.strip("1")} if rear_sim else {})}],
                 condition=IfCondition(cfg("scan_synth")),
             )
         )
@@ -225,8 +234,8 @@ def _compose(context):
                     "field_source": field_source(real),
                     # path indices, polarity, the x0.5 factor and the warning-2 stop distance: config/scanner_fields.yaml
                     **scanner_fields.mux_params(scanner_fields.load()),
-                    # The rear lidar stops AUTO like warning 2 (owner, 2026-12-22). No rear lidar in the sim.
-                    "rear_stop": rear_scanner and config.REAR_FIELD_CHECK == "stop",
+                    # The rear lidar stops AUTO like warning 2 (owner, 2026-12-22). In the sim only with AMR_SIM_REAR.
+                    "rear_stop": bool(rear_scanner or rear_sim) and config.REAR_FIELD_CHECK == "stop",
                     "a_max": 0.3,
                     "alpha_max": 0.4,
                     "d_max": 0.5,

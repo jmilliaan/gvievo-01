@@ -18,7 +18,7 @@ const savedShown = () => !surveying && !!(view.meta && view.meta.map_id !== unde
 
 function hintText() {
   $('mp-hint').textContent = surveying
-    ? 'Live map: grows while surveying · green = vehicle · red = current scan · drag = pan · +/− = zoom'
+    ? 'Live map: grows while surveying · green = vehicle · red = front scan · blue = rear scan · drag = pan · +/− = zoom'
     : 'Saved map · orange arrow = the pose you give · dashed circle = survey start · drag = pan · +/− or wheel = zoom · fit = whole map';
 }
 async function showSaved(value) {

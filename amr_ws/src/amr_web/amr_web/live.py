@@ -20,6 +20,8 @@ a small snapshot store; the ROS subscriptions live in the adapter.
     publish the projected pose and scan at 5 Hz (DISPLAY_POSE_TOPIC, DISPLAY_SCAN_TOPIC).
     While one does and its samples are fresh, the web takes those and keeps /scan and
     /tf unsubscribed; otherwise it falls back to the raw path above (live_sources()).
+  * The rear lidar (2026-12-22): /rear/scan, subscribed under the same demand, is kept in the VEHICLE
+    frame (the profile's mount), and the browser draws it at the pose. No TF, no localisation code.
 """
 
 from __future__ import annotations
@@ -139,6 +141,20 @@ def cloud_xy(fields, point_step: int, data, is_bigendian: bool = False, limit: i
     return [(round(float(x), 3), round(float(y), 3)) for x, y in zip(a["x"][ok], a["y"][ok], strict=True)]
 
 
+def rear_outlines(fields, x: float, y: float, yaw: float, every: int = 8) -> dict[str, list]:
+    """The rear software fields as closed outlines in the vehicle frame: {name: [(x, y), ...]}.
+    `fields` is amr_base.rear_fields.Fields, (x, y, yaw) the rear lidar's mount."""
+    from amr_base import rear_fields as rf  # noqa: PLC0415
+
+    out = {}
+    for field, (start, radii) in fields.radius.items():
+        idx = np.unique(np.append(np.arange(0, len(radii), every), len(radii) - 1))
+        a = np.radians(-47.5 + (start + idx) * fields.step - 90.0) + yaw
+        pts = [(x, y), *zip(x + radii[idx] * np.cos(a), y + radii[idx] * np.sin(a), strict=True)]
+        out[rf.FIELD_NAMES[field]] = [(round(float(px), 3), round(float(py), 3)) for px, py in pts]
+    return out
+
+
 class LiveStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -152,6 +168,8 @@ class LiveStore:
         self.scan = None  # list of (x, y)
         self.scan_frame = ""
         self.scan_t = 0.0
+        self.rear = None  # list of (x, y), vehicle frame
+        self.rear_t = 0.0
         # live-view demand: monotonic time of the last request, and the adapter's hook
         # (runs in the requesting thread; it must only wake the executor, never block)
         self.want_t: float | None = None
@@ -180,7 +198,7 @@ class LiveStore:
     def clear_live(self) -> None:
         """The subscriptions were dropped: never serve their last sample as current."""
         with self._lock:
-            self.pose = self.scan = None
+            self.pose = self.scan = self.rear = None
 
     def set_generation(self, gen: int) -> None:
         with self._lock:
@@ -188,7 +206,7 @@ class LiveStore:
                 self.generation = gen
                 self.grid = None
                 self._png = None
-                self.pose = self.scan = None
+                self.pose = self.scan = self.rear = None
                 self.snapshot += 1
 
     def on_grid(self, msg) -> None:
@@ -209,6 +227,11 @@ class LiveStore:
         with self._lock:
             self.scan, self.scan_frame = pts, frame
             self.scan_t = time.monotonic() - max(0.0, float(source_age_s))
+
+    def set_rear(self, pts, source_age_s: float = 0.0) -> None:
+        with self._lock:
+            self.rear = pts
+            self.rear_t = time.monotonic() - max(0.0, float(source_age_s))
 
     def map_meta(self) -> dict | None:
         with self._lock:
@@ -258,4 +281,5 @@ class LiveStore:
                 "scan": None
                 if self.scan is None
                 else {"points": self.scan, "frame": self.scan_frame, "age_s": now - self.scan_t},
+                "rear": None if self.rear is None else {"points": self.rear, "age_s": now - self.rear_t},
             }

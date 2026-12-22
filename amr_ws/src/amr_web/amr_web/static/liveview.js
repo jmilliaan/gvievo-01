@@ -5,6 +5,20 @@
 // /api/live/pose at 5 Hz and, while `map` is set (or returns true), /api/live/map at 1 Hz,
 // only while the page is visible - hidden pages request nothing.
 let livePose = null;
+let rearFields = null;  // {turning: [[x, y]..], straight: ..} in the vehicle frame, asked for once
+// Vehicle-frame points at a pose, in the map frame.
+function atPose(p, pts) {
+  const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+  return pts.map(q => [p.x + c * q[0] - s * q[1], p.y + s * q[0] + c * q[1]]);
+}
+// The rear lidar: its points and the active software field, filled while it is occupied.
+function drawRear(v, p) {
+  const r = livePose.rear;
+  if (!r) return;
+  const f = lastState && lastState.rear_field, shape = f && f.data_ok && rearFields && rearFields[f.field];
+  if (shape) v.fillPolygon(atPose(p, shape), f.occupied ? alpha(INK.preview, 0.35) : null, INK.turn);
+  v.points(atPose(p, r.points), ageSince(r) > 1.0 ? alpha(INK.ink3, 0.5) : INK.rear);
+}
 function liveOverlay(view) {
   view.overlays.push((c, v) => {
     if (!livePose || !v.meta) return;
@@ -26,6 +40,7 @@ function liveOverlay(view) {
     const p = livePose.pose;
     if (p && p.frame === frame) {
       const age = ageSince(p), stale = age > 1.0;
+      if (!stale) drawRear(v, p);
       v.arrow(p.x, p.y, p.yaw, 0.6, stale ? INK.ink3 : INK.pose);
       if (stale) v.label(`STALE POSE ${age.toFixed(1)} s`, INK.stop, row++);
     }
@@ -45,6 +60,10 @@ function pollLive(view, opts) {
           tPose = now;
           const { status, data } = await apiGet('/api/live/pose');
           if (status === 200) { data._received = Date.now(); livePose = data; failures = 0; }
+          if (status === 200 && data.rear && !rearFields) {
+            const f = await apiGet('/api/live/rear_fields');
+            rearFields = f.status === 200 ? f.data : null;
+          }
           view.draw();
         }
         if ((typeof o.map === 'function' ? o.map() : o.map) && now - tMap >= 1000 / o.mapHz) {

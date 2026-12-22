@@ -121,6 +121,9 @@ made, T1-T12 and U9: `manuals/obsolete/amr_ws-decision-log.md` (historical).
 `trolley_node` (amr_base) reads the rear lidar, launched with `rear.source: "monitor"` or `"scanner"`. It also evaluates the
 rear fields (`amr_base.rear_fields`, `/amr/rear/field`), and `cmd_mux` stops AUTO on them (`gating.RearStop`): RUNBOOK,
 "Rear lidar".
+In the simulator `AMR_SIM_REAR=1` adds the rear lidar and its stop, `AMR_SIM_REAR=A` (a type of `profiles/rear`) also tows a
+trolley; `amr_sim/test/test_rear_stop_sim.py` drives it. The tests pin agv-01's profile, which has no rear lidar on this
+branch, so here: `AMR_SIM_TESTS=1 AGV_PROFILE=agv-02 python3 -m pytest --noconftest src/amr_sim/test/test_rear_stop_sim.py`.
 
 ```bash
 python3 -m pytest -q src/amr_station/test                 # offline, on a fake client

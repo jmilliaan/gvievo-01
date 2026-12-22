@@ -278,6 +278,35 @@ def test_rear_monitor_runs_the_driver_and_stays_out_of_the_trip_logic(monkeypatc
     assert "trolley_node" not in c["exes"] and "rear_scanner.launch.py" not in c["includes"]
 
 
+def test_the_sims_rear_lidar_is_opt_in_and_never_on_a_vehicle(monkeypatch):
+    from agv_core import config
+    monkeypatch.setattr(config, "REAR_FIELD_CHECK", "stop")
+    monkeypatch.setattr(config, "REAR_SOURCE", "monitor")
+    monkeypatch.delenv("AMR_SIM_REAR", raising=False)
+
+    def param(c, exe, name):
+        for p in c["params"][exe]:
+            for k, v in p.items() if isinstance(p, dict) else ():
+                if _text(k, None) == name:  # this one alone: others may be launch arguments
+                    return _param_dict({k: v})[name]
+        return None
+
+    c = compose("base.launch.py", real="false")
+    assert "trolley_node" not in c["exes"] and param(c, "scan_synth_node", "rear") is None
+    assert not param(c, "cmd_mux_kinematics_node", "rear_stop")
+    monkeypatch.setenv("AMR_SIM_REAR", "A")
+    c = compose("base.launch.py", real="false")
+    assert "trolley_node" in c["exes"] and "rear_scanner.launch.py" not in c["includes"]
+    assert param(c, "cmd_mux_kinematics_node", "rear_stop") is True
+    assert param(c, "scan_synth_node", "rear") is True and param(c, "scan_synth_node", "trolley") == "A"
+    monkeypatch.setattr(config, "REAR_FIELD_CHECK", "off")
+    assert "trolley_node" not in compose("base.launch.py", real="false")["exes"]
+    monkeypatch.setattr(config, "REAR_FIELD_CHECK", "stop")
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
+    c = compose("base.launch.py", real="true")
+    assert "scan_synth_node" not in c["exes"] and c["exes"].count("trolley_node") == 1
+
+
 def test_the_rear_scanner_stays_off_the_front_topics():
     ld = get_launch_description_from_any_launch_file(os.path.join(LAUNCH, "rear_scanner.launch.py"))
     nodes = [e for e in ld.entities if isinstance(e, Node)]

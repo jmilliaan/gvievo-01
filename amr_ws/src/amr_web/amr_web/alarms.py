@@ -640,6 +640,14 @@ def trip_view(state: dict[str, Any], rows: list[dict], tile: dict, start_hold_s:
     if name == "HOLD" and cause == "traffic":
         return view("traffic", TILE_WARN, ["MENUNGGU", "AGV LAIN"], title="Jangan tekan apa pun.",
                     note="AGV akan jalan sendiri.")
+    mux = state.get("mux") or {}
+    if name == "RUNNING" and mux.get("source") == "line" and mux.get("warning_level") == 3:
+        if not (state.get("rear_field") or {}).get("data_ok"):
+            return view("field", TILE_WARN, ["LIDAR", "BELAKANG"], title="Tidak ada data. Panggil maintenance.",
+                        note="AGV berhenti. Akan jalan sendiri kalau data kembali.")
+        return view("field", TILE_WARN, "ADA HALANGAN", f"Menuju {' + '.join(names)}" if names else "",
+                    "Jauhkan orang atau barang dari samping dan belakang AGV.",
+                    note="Klakson 2 detik, lalu AGV jalan sendiri.")
     if name == "RUNNING":
         if turn:
             return view("turning", TILE_WARN, ["AGV", "BERPUTAR"], title="JANGAN MENDEKAT", uturn=turn, caution=True)

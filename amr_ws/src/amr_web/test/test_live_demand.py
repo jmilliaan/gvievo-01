@@ -243,3 +243,35 @@ def test_the_live_timers_and_subscriptions_run_only_while_a_page_watches():
     a._display_t = now()  # it resumed
     a._live_reconcile()
     assert sorted(a.subs) == sorted([DISPLAY_POSE_TOPIC, DISPLAY_SCAN_TOPIC]) and a._live_pose_tick.canceled
+
+
+def test_the_rear_scan_is_subscribed_only_while_watched_and_only_when_fitted():
+    a, now = _bare_adapter([1])
+    a.live.want(now())
+    a._live_reconcile()
+    assert "/rear/scan" not in a.subs, "no rear lidar in this profile"
+    a._rear_source = "monitor"
+    a._live_reconcile()
+    a._live_reconcile()
+    assert a.subs.count("/rear/scan") == 1
+    a.live.set_rear([(0.0, 0.0)])
+    assert a.live.pose_scan()["rear"]["points"] == [(0.0, 0.0)]
+    a.live.want_t = now() - LIVE_IDLE_S - 1.0
+    a._live_reconcile()
+    assert a.subs == [] and a.live.pose_scan()["rear"] is None
+
+
+def test_rear_points_and_outlines_come_out_behind_and_on_the_right_side():
+    import math  # noqa: PLC0415
+
+    from amr_base import rear_fields as rf  # noqa: PLC0415
+    from amr_web.live import rear_outlines, scan_points  # noqa: PLC0415
+
+    # one beam straight back, one to the vehicle's left (-90 deg for a scanner facing back)
+    assert scan_points([1.0], 0.0, 0.1, 0.05, 40.0, -0.3229, 0.0, math.pi) == [(-1.323, 0.0)]
+    assert scan_points([1.0], -math.pi / 2, 0.1, 0.05, 40.0, -0.3229, 0.0, math.pi) == [(-0.323, 1.0)]
+    out = rear_outlines(rf.Fields.load(), -0.3229, 0.0, math.pi)
+    assert set(out) == {"turning", "straight"}
+    ys = [y for _, y in out["straight"]]
+    assert abs(max(ys) - 0.7) < 0.01 and abs(min(ys) + 0.7) < 0.01, "the owner's 0.7 m to each side"
+    assert abs(min(x for x, _ in out["turning"]) + 0.56) < 0.01 and len(out["straight"]) < 200
