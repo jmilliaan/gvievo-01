@@ -145,7 +145,14 @@ class TapeRuntime:
             loc.predict(t, travel)
         ep = self._forks.update(travel, nlcp)
         if ep is not None and loc is not None:
-            verdict, node = loc.fork(ep[1], ep[2])
+            what, off = loc.home_fork(ep[0], ep[1])
+            verdict, node = ("anchor", None) if what == "anchor" else loc.fork(ep[1], ep[2])
+            if what == "anchor":
+                self.events.append((INFO, f"position set at {loc.anchored}: {100 * off:+.0f} cm, S {loc.S:.2f} m; "
+                                          f"on the wheels to HOME"))
+            elif what == "refused":
+                self.events.append((WARN, f"the last fork before HOME began {-off:+.2f} m from where it is "
+                                          f"taught: not used for the HOME stop"))
             if verdict == "unexpected":
                 self.events.append((WARN, f"shadow: fork with no taught junction near S {loc.S:.2f} m "
                                           f"(sigma {loc.sigma:.2f}): ignored"))

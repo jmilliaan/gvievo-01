@@ -305,6 +305,8 @@ def test_config_profile():
             lambda d: d["tape_loc"].update(sigma_junction_m=0.02), "sigma_junction_m")
     refuses("an unknown AMCL parameter set is refused",
             lambda d: d["tape_loc"].update(amcl_params="fast"), "default or lean")
+    refuses("a home-fork anchor that is not true or false is refused",
+            lambda d: d["tape_loc"].update(home_fork_anchor=1), "home_fork_anchor")
     refuses("a LINE-layer jump trigger above 1 m is refused",
             lambda d: d["tape_loc"].update(monitor_jump_m=2.0), "monitor_jump_m")
     refuses("the live position engine without tape localization is refused",

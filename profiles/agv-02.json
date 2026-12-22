@@ -202,6 +202,7 @@
     "lost_rejects": 5,
     "sigma_lost_m": 0.5,
     "healthy_window_m": 2.0,
+    "home_fork_anchor": true,
     "lost_fault_s": 30.0,
     "amcl_params": "default",
     "site_mission": "site-103-shared-agv2",
