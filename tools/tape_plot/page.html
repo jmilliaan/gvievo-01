@@ -1,0 +1,52 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>AGV-2 tape reading at J-S</title>
+<meta name="claude:search" content="Plot of an AGV line sensor's magnetic tape readings through junctions J-N, J-S and J-MR. Three strips side by side compare this run with a known left turn and a run that went the other way. Light datasheet style, with a hover read-out, branch records and a table of readings.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light;--paper:#eff1f5;--surface:#fff;--surface-2:#e4e8ef;--ink:#14171d;--ink-2:#3d4553;--ink-3:#666e7f;--rule:#cbd2de;--rule-soft:#dde2eb;--accent:#1b3a5c;--ok:#186e42;--stop:#a32218;--amber:#5e4a00}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.45 "IBM Plex Sans",sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+header{background:var(--surface);border-bottom:9px solid var(--stop);padding:20px 0}
+.w{max-width:1240px;margin:auto;padding:0 16px}h1,h2{font-family:Archivo,sans-serif;text-transform:uppercase;letter-spacing:-.015em;line-height:1.08;margin:0}
+h1{font-size:clamp(28px,4.4vw,44px)}h1.ok{color:var(--ok)}h1.stop{color:var(--stop)}h1.amber{color:var(--amber)}h2{font-size:19px;margin:28px 0 10px}
+.meta,dt,th,summary,.key{font:500 13px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2)}p{margin:8px 0;max-width:75ch}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin:18px 0 0;border:1.5px solid var(--ink-3);background:var(--surface)}dl div{padding:10px 14px;border-right:1px solid var(--rule)}dd{margin:0;font:600 24px Archivo,sans-serif}dd small{display:block;font:14px "IBM Plex Sans",sans-serif;color:var(--ink-2)}
+.fig{background:var(--surface);border:1.5px solid var(--ink-3);padding:14px;margin-top:18px;position:relative}.strips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media(max-width:760px){.strips{grid-template-columns:minmax(0,1fr)}}
+.strips h3{font:600 16px Archivo,sans-serif;margin:0}.strips span{font-size:14px;color:var(--ink-2)}svg{display:block;width:100%;height:640px;touch-action:pan-y}svg text{font:500 12px "IBM Plex Mono",monospace;fill:var(--ink-2)}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0 0 12px}.key i{display:inline-block;vertical-align:middle;margin-right:7px}
+#read{position:absolute;pointer-events:none;background:var(--accent);color:#fff;padding:7px 10px;font:500 13px/1.45 "IBM Plex Mono",monospace;display:none;white-space:pre;z-index:2}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--surface);border:1.5px solid var(--ink-3);font-size:14px}td,th{border:1px solid var(--rule);padding:6px 10px;text-align:left}th{background:var(--surface-2)}
+summary{cursor:pointer;padding:12px 0;font-size:14px}footer{height:36px}
+</style></head><body>
+<header><div class="w"><h1 class="{{TONE}}">{{TITLE}}</h1><p>{{WHY}}</p><div class="meta">{{LABEL}} · {{WHEN}}</div></div></header>
+<main class="w">
+<dl><div><dt>One tape read as two</dt><dd>{{GHOST}}<small>{{GN}} on plain tape before J-N</small></dd></div>
+<div><dt>Last position in the log</dt><dd>{{STOP}}<small>sensor then read {{STOPT}}</small></dd></div></dl>
+<div class="fig" id="fig"><div class="key"><span><i style="width:22px;height:3px;background:#1b3a5c"></i>tape the AGV followed</span><span><i style="width:9px;height:9px;background:#d08a00;border-radius:50%"></i>any other tape the sensor saw</span><span><i style="width:14px;height:12px;background:#e8eff8;border:1px solid #688ab0"></i>branch or merge area</span><span><i style="width:14px;height:12px;background:#f6dedb"></i>no tape seen</span></div>
+<div class="strips" id="strips"></div><div id="read"></div></div>
+<p>Read each strip from bottom to top, the way the AGV drives. Left on the plot is the AGV's left, and 0 is the middle of the sensor. Two or three tapes inside a branch area are normal. Two tapes close together for a long stretch outside one is the double-reading fault.</p>
+<h2>What the software recorded</h2><p>J-N is "straight" on the map, but the sensor must keep the left tape there, so its order also reads "left".</p>
+<div class="scroll"><table><thead><tr><th>Branch</th><th>At S (m)</th><th>Order</th><th>Result</th><th>Kept / other (mm)</th></tr></thead><tbody>{{FORKS}}</tbody></table></div>
+<h2>Last messages</h2><div class="scroll"><table><thead><tr><th>Time in trip</th><th>Message</th></tr></thead><tbody>{{EVS}}</tbody></table></div>
+<details><summary>Readings as a table (every 5 cm)</summary><div class="scroll"><table><thead><tr><th>S (m)</th><th>Tapes seen (mm)</th><th>Followed</th><th>State</th></tr></thead><tbody>{{TAB}}</tbody></table></div></details>
+</main><footer></footer>
+<script type="application/json" id="d">{{DATA}}</script><script>{
+const D=JSON.parse(document.getElementById('d').textContent),box=document.getElementById('strips'),tip=document.getElementById('read'),fig=document.getElementById('fig');
+const X=130,H=640,T=10,B=44,L=46,y=s=>H-B-(s-D.lo)/(D.hi-D.lo)*(H-B-T);const svgs=[];
+D.panels.forEach(p=>{const d=document.createElement('div'),h=document.createElement('h3'),s=document.createElement('span'),v=document.createElementNS('http://www.w3.org/2000/svg','svg');h.textContent=p.name;s.textContent=p.sub;v.setAttribute('role','img');v.setAttribute('aria-label',p.name+': tape position against distance');d.append(h,s,v);box.append(d);svgs.push([v,p]);
+ v.addEventListener('pointermove',e=>{const r=v.getBoundingClientRect(),S=D.lo+(H-B-(e.clientY-r.top))/(H-B-T)*(D.hi-D.lo);let b=null;for(const q of p.pts)if(!b||Math.abs(q[0]-S)<Math.abs(b[0]-S))b=q;if(!b||Math.abs(b[0]-S)>.1){tip.style.display='none';hair(-99);return}
+  hair(y(b[0]));const f=fig.getBoundingClientRect(),sg=a=>(a>0?'+':'')+a+' mm';tip.textContent='S '+b[0].toFixed(2)+' m\nfollowed '+(b[2]==null?'no tape':sg(b[2]))+'\ntapes    '+(b[1].map(sg).join(', ')||'none')+'\n'+b[3];tip.style.display='block';tip.style.left=Math.max(0,Math.min(e.clientX-f.left+14,f.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-f.top-86)+'px'});
+ v.addEventListener('pointerleave',()=>{tip.style.display='none';hair(-99)})});
+const hair=q=>svgs.forEach(([v])=>{const l=v.querySelector('.h');if(l){l.setAttribute('y1',q);l.setAttribute('y2',q)}});
+function draw([v,p]){const W=v.clientWidth;if(!W)return;const x=a=>L+(Math.max(-X,Math.min(X,a))+X)/(2*X)*(W-L-8);let o='';
+ for(const [id,a,b] of D.nodes)o+=`<rect x="${L}" y="${y(b)}" width="${W-L-8}" height="${y(a)-y(b)}" fill="#e8eff8" stroke="#688ab0" stroke-width=".8"/>`;
+ for(let s=Math.ceil(D.lo);s<=D.hi;s++)o+=`<line x1="${L}" x2="${W-8}" y1="${y(s)}" y2="${y(s)}" stroke="#dde2eb"/><text x="${L-6}" y="${y(s)+4}" text-anchor="end">${s} m</text>`;
+ for(const a of [-100,-50,0,50,100])o+=`<line x1="${x(a)}" x2="${x(a)}" y1="${T}" y2="${H-B}" stroke="${a?'#dde2eb':'#8792a2'}"/><text x="${x(a)}" y="${H-B+16}" text-anchor="middle">${a>0?'+':''}${a}</text>`;
+ o+=`<text x="${L}" y="${H-8}">← left</text><text x="${W-8}" y="${H-8}" text-anchor="end">right, mm →</text>`;
+ let path='',pen=0,dots='',ps=null;for(const q of p.pts){if(ps!=null&&q[0]-ps>.1)pen=0;if(q[2]==null){pen=0;o+=`<rect x="${L}" y="${y(q[0])-1.2}" width="${W-L-8}" height="2.4" fill="#f6dedb"/>`}else{path+=(pen?'L':'M')+x(q[2]).toFixed(1)+' '+y(q[0]).toFixed(1);pen=1;for(const a of q[1])if(Math.abs(a-q[2])>1.5)dots+=`<circle cx="${x(a).toFixed(1)}" cy="${y(q[0]).toFixed(1)}" r="2.6"/>`}ps=q[0]}
+ o+=`<g fill="#d08a00">${dots}</g><path d="${path}" fill="none" stroke="#1b3a5c" stroke-width="2.5"/>`;
+ for(const [id,a,b] of D.nodes)o+=`<text x="${W-12}" y="${y((a+b)/2)+4}" text-anchor="end" style="font-weight:600;fill:#14171d;paint-order:stroke;stroke:#fff;stroke-width:4px">${id}</text>`;
+ if(p.stop!=null)o+=`<line x1="${L}" x2="${W-8}" y1="${y(p.stop)}" y2="${y(p.stop)}" stroke="#a32218" stroke-width="2"/><text x="${L+4}" y="${y(p.stop)-6}" style="fill:#a32218;font-weight:600">stopped here</text>`;
+ v.innerHTML=o+`<line class="h" x1="${L}" x2="${W-8}" y1="-99" y2="-99" stroke="#14171d" stroke-dasharray="3 3"/>`}
+const ro=new ResizeObserver(()=>svgs.forEach(draw));ro.observe(box);svgs.forEach(draw);
+}</script></body></html>
