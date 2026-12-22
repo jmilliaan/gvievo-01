@@ -538,10 +538,13 @@ outputs are not wired to the FX3.
   on by itself. Anything back in the field starts the 2 s again. MANUAL is never affected.
 - **No data from it stops AUTO too** (`REAR_DATA_LOST`). Check its power and cable, and the DIO module: the cable runs
   through it. In MANUAL the AGV can still be driven.
-- **The fields** (`profiles/rear/rear_scan_fields.json`): *straight*, 0.8 m to each side of the lidar, and *turning*, a small
-  area right behind the AGV. Which one is active follows from the AGV-to-trolley angle, calculated from the wheels: straight
-  only once that angle must be within 3 deg (about 10 m of straight driving after a start or a 10 s stop), turning from 4 deg.
-- **What it does not see:** anything further than 0.8 m to the side, the gaps between trolleys, most of the area beside them.
+- **The fields** (`profiles/rear/rear_scan_fields.json`): *straight*, 0.7 m to each side of the lidar, and *turning*, a small
+  area right behind the AGV. The straight one is used only when the AGV drives **straight and at high speed**: the
+  AGV-to-trolley angle, calculated from the wheels, must be within 3 deg (about 10 m of straight driving after a start or a
+  10 s stop) **and** the speed at least 0.75 m/s (`rear.field_fast_mps`). It is left from 4 deg or below 0.70 m/s. At the
+  normal speed and at normal+ (0.65 m/s) only the turning field watches.
+- **What it does not see:** anything beside the AGV below 0.70 m/s, or further than 0.7 m to the side at any speed; the
+  gaps between trolleys; most of the area beside them.
 - **It does not go on although nothing is there:** a trolley wheel may stand in the field. MANUAL, drive clear, AUTO, Start.
 - **Parked in a crowded place AUTO will not start.** Drive into the open in MANUAL first.
 - **Settings:** `rear.field_check` `off`, `warn` (message and trip log only) or `stop`; then restart. `rear.source` stays

@@ -56,7 +56,8 @@ class TrolleyNode(LeanNode):
         self.fields = None
         if vehicle_config.REAR_FIELD_CHECK != "off":
             self.fields = rear_fields.RearFields(
-                rear_fields.Fields.load(), vehicle_config.REAR_FIELD_MIN_BEAMS, vehicle_config.REAR_FIELD_MIN_SCANS
+                rear_fields.Fields.load(), vehicle_config.REAR_FIELD_MIN_BEAMS, vehicle_config.REAR_FIELD_MIN_SCANS,
+                vehicle_config.REAR_FIELD_FAST_MPS
             )
             self._pub_field = self.create_publisher(RearField, "/amr/rear/field", RELIABLE_1)
             self.create_subscription(Odometry, "/odom_raw", self._on_odom, SENSOR_DATA)

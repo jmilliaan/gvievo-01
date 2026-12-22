@@ -377,6 +377,9 @@ rear.*  (manuals/station-call-plan.md section 11)
                           front warning 2 (gating.RearStop), also without rear data, and lets it go on by
                           itself. A software check with no PL, never personnel protection. Owner,
                           2026-12-22. Optional, off when absent
+      field_fast_mps      the straight field needs this forward speed as well as a small trolley angle, and is
+                          left 0.05 m/s below it (owner, 2026-12-22: only at high speed; normal+, 0.65, is
+                          slow). 0.75 when absent: under both AGVs' high speed, 0.85 and 0.90
       field_min_beams, field_min_scans  neighbouring beams inside, for this many scans = occupied
       sensor_ip, host_ip, port  the rear driver's addresses (scanner_config.scanner_driver_params,
                           WP-P10). PLACEHOLDERS until the rear is fitted: the owner picks them
@@ -721,6 +724,7 @@ _SCHEMA = {
         "field_check":        ("REAR_FIELD_CHECK", str),
         "field_min_beams":    ("REAR_FIELD_MIN_BEAMS", int),
         "field_min_scans":    ("REAR_FIELD_MIN_SCANS", int),
+        "field_fast_mps":     ("REAR_FIELD_FAST_MPS", float),
     },
     "imu": {
         "enabled":        ("IMU_ENABLED", bool),
@@ -776,7 +780,8 @@ _OPTIONAL_KEYS = {"station": {"no_trolley_run": False, "zone_set_id": "SITE103-T
                  "imu": {"max_bias_deg_s": 0.3},
                  "mls": {"reset_at_start": False},
                  "tape_loc": {"site_groups": [], "home_fork_anchor": False},
-                 "rear": {"field_check": "off", "field_min_beams": 4, "field_min_scans": 2}}
+                 "rear": {"field_check": "off", "field_min_beams": 4, "field_min_scans": 2,
+                          "field_fast_mps": 0.75}}
 _TOP_LEVEL_SCALARS = {"profile_name": ("PROFILE_NAME", str), "tracked": ("TRACKED", bool)}
 _NULLABLE_TOP_LEVEL = {"tracked"}
 
@@ -1481,6 +1486,7 @@ def _check_rear(g, check):
           "rear.field_check needs the rear lidar: rear.source monitor or scanner")
     # A 70 mm leg is 8 beams wide at 3 m, and a scan comes every 59 ms.
     check(1 <= g("REAR_FIELD_MIN_BEAMS") <= 8, "rear.field_min_beams must be in 1..8")
+    check(0.2 <= g("REAR_FIELD_FAST_MPS") <= 1.0, "rear.field_fast_mps must be in 0.2..1.0")
     check(1 <= g("REAR_FIELD_MIN_SCANS") <= 5, "rear.field_min_scans must be in 1..5")
     check(0 <= g("REAR_FIELD_OUTPUT_INDEX") <= 7, "rear.field_output_index must be in 0..7")
     check(g("REAR_NO_TROLLEY_CASE") == -1 or g("REAR_NO_TROLLEY_CASE") > 0,
