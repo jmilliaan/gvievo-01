@@ -168,13 +168,27 @@ def test_the_drivers_no_data_case_is_never_the_no_trolley_case():
     assert td.case_of(3, -1) == td.CASE_UNKNOWN
 
 
-def test_no_scan_yet_is_quiet_only_until_the_first_scan():
+def test_a_normal_start_is_no_event_but_a_dead_scanner_is():
+    """As on AGV-2, 2026-12-22: nothing for 2 s, then scans every 59 ms, tick at 10 Hz."""
     from agv_core import config
 
-    d = td.TrolleyDetect(td.Params.from_profile(config))
-    assert d.never and d.tick(0.0) == td.UNKNOWN
-    d.scan(0.0, [5.0] * 1152, -1.658, 0.0029, 0.1, 40.0, counter=1)
-    assert not d.never
+    d, told, t, n = td.TrolleyDetect(td.Params.from_profile(config)), [], 0.0, 0
+    while t < 5.0:
+        t += 0.01
+        if t >= 2.0 and int(t / 0.059) != n:
+            n = int(t / 0.059)
+            d.scan(t, [5.0 + n * 1e-6] * 1152, -1.658, 0.0029, 0.1, 40.0, counter=n)
+        if round(t * 100) % 10 == 0:
+            d.tick(t)
+            told.append(td.silent(d, t))
+    assert n and d.state == td.ABSENT and not any(told)
+    d.tick(5.0 + d.p.stale_s + 0.1)
+    assert td.silent(d, 5.5), "a scan lost after the start counts at once, grace or not"
+    dead = td.TrolleyDetect(d.p)
+    dead.tick(1.0)
+    assert not td.silent(dead, td.START_GRACE_S - 0.1) and td.silent(dead, td.START_GRACE_S)
+    dead.scan(1.0, [], 0.0, 0.0, 0.1, 40.0)
+    assert td.silent(dead, 1.0), "malformed counts at once"
 
 
 def test_the_trolley_state_never_selects_a_case():

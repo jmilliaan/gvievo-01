@@ -67,11 +67,6 @@ class TrolleyDetect:
         self._geom_key = None
         self._zone: list[tuple[int, float, float]] = []
 
-    @property
-    def never(self) -> bool:
-        """No usable scan since the start."""
-        return self._t is None
-
     def _fail(self, why: str) -> None:
         self.state, self.detail = UNKNOWN, why
         self._raw = None
@@ -157,6 +152,19 @@ class TrolleyDetect:
         if self._t is None or now - self._t > self.p.stale_s:
             self._fail("no scan" if self._t is None else "the rear scan is stale")
         return self.state
+
+
+START_GRACE_S = 15.0  # the driver needs a few seconds to connect
+# The texts of a detector that has not settled yet: "no scan yet" also stands through the first debounce.
+_STARTING = ("no scan yet", "no scan")
+
+
+def silent(detect: TrolleyDetect, up_s: float) -> bool:
+    """Is REAR_SCANNER_SILENT due: unusable data, but not the driver still connecting after a start
+    (AGV-1's version, 2026-12-22). Any other reason counts at once."""
+    if detect.state != UNKNOWN or not detect.detail:
+        return False
+    return up_s >= START_GRACE_S or detect.detail not in _STARTING
 
 
 def case_of(active_case, no_trolley_case: int) -> int:

@@ -31,8 +31,6 @@ try:
 except ImportError:  # pragma: no cover - present on the vehicle
     OutputPaths = None
 
-START_GRACE_S = 10.0  # the driver needs about 2 s to connect
-
 
 class TrolleyNode(LeanNode):
     def __init__(self) -> None:
@@ -118,9 +116,7 @@ class TrolleyNode(LeanNode):
         m.roi_points = min(int(self.detect.points), 65535)
         m.detail = self.detect.detail
         self._pub.publish(m)
-        silent = state == td.UNKNOWN and bool(self.detect.detail)
-        if self.detect.never and now - self._health_t0 < START_GRACE_S:
-            silent = False  # the driver is still connecting: not an event at every start
+        silent = td.silent(self.detect, now - self._health_t0)
         if silent != self._silent:
             self._silent = silent
             if silent:
