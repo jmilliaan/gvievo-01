@@ -26,7 +26,7 @@ splits the work differently, the plan's wording wins, but no row may be dropped.
 | Station plan | Button reading with press detection, call list, screen, saved call list. LED writes behind a flag that defaults OFF | Group B | Station S1, S2 / |
 | Station plan | LED output path, startup "set every LED to a known state", `tools/led_test.py` that sets one LED to blink, solid or off | Group C | Station S6, S7 / |
 | Station plan | Mosquitto installed, bound to 192.168.2.250 only, password and ACL files in place, including the read-only `watch` user. Station MQTT client. **Test sender**: `tools/test_sender.py` on the station PC reads the newest `state` and publishes a chosen order, `cancelOrder` or a raw body, with a fresh `seenStateHeaderId` where one applies | Group D | Station S3 to S5, floor steps in S8 / |
-| AGV plan | MQTT client, `state`, `connection`, order checks. All orders refused until the lidar is fitted | Group D | AGV P5, floor steps in P7 / |
+| AGV plan | MQTT client, `state`, `connection`, order checks. All orders refused while the trolley state is unknown and `station.no_trolley_run` is off | Group D | AGV P5, floor steps in P7 / |
 | AGV plan and owner | Rear lidar fitted, wired and configured. Owner's written decision on the rear field while towing. Trolley detection reporting present, absent or unknown | Group E | AGV P8, O1, O2 / |
 | AGV plan | Automatic departure from home, departure checks, START interlocks | Group G | AGV P2 and P3 code, floor steps in P9 / |
 | Station plan | Order sending and resending, `state` to call-state mapping, LED patterns driven by call state | Group G | Station S5, floor steps in S9 / |
@@ -46,7 +46,7 @@ next to it.
 | 3 | A part 2 | New AGV software with the switch off, standing still | No |
 | 4 | B | All 24 buttons read correctly | No |
 | 5 | C | LEDs, including the first write to a module | No |
-| 6 | D | Broker and MQTT, orders refused | No |
+| 6 | D | Broker and MQTT, orders refused | Not expected, but **yes if `station.no_trolley_run` is on**: see the warning in section 9 |
 | 7 | E | Rear lidar, and whether the AGV can be lifted (G1) | No, or lifted |
 | 8 | F | Hand trips to all four machines, switch off | Yes |
 | 9 | G | First automatic departure, then every refusal | Yes |
@@ -65,7 +65,7 @@ even before S. Code in both plans may go ahead in parallel on simulators. On rea
 before C, D and everything later.
 
 **First sends.** The real station PC first sends to the real AGV at D7, through `tools/test_sender.py`.
-D7 to D9 are the floor form of AGV plan P7 step 5 (station plan S8 L3). Every order there is refused, because the lidar is absent. The
+D7 to D9 are the floor form of AGV plan P7 step 5 (station plan S8 L3). Every order there is refused, because the trolley state is unknown. That holds only with `station.no_trolley_run` off (section 9). The
 first order that can turn the wheels is G3, with the wheels lifted, then G4 on the floor, both from a
 real button. Neither `tools/test_sender.py` nor `mosquitto_pub` is ever used to start the real AGV
 moving.
@@ -735,11 +735,19 @@ Result: ________ Date: ________ Initials: ________
 
 Result: ________ Date: ________ Initials: ________
 
-## 9. Group D: broker and MQTT, no motion
+## 9. Group D: broker and MQTT, no motion expected
 
-**Why this group cannot move the AGV by design:** the rear lidar's trolley detection is not in use (`rear.source` `monitor` since 2026-12-22, not calibrated), so trolley state is
-unknown and every order is refused. Still, D3 and every test marked `[MOTION IF IT FAILS]` count as
-motion tests, because that refusal is the very thing under test.
+> **WARNING: with `station.no_trolley_run` on, a station order can move the AGV in this group.** Both AGVs run with it
+> on. An unknown trolley then no longer refuses an order: after a START at HOME has confirmed the trolleys are off, a
+> correct order makes the AGV leave HOME by itself. (Corrected 2026-12-22; this text used to say the group cannot move it.)
+
+**Before Group D:** set `station.no_trolley_run` to `false` in the AGV's profile and restart the service. Then check in D4
+that `NOT_READY` shows `TROLLEY_UNKNOWN`. **If it does not, stop: do not run D9, D10 or D11.** Put the setting back and
+restart after the group.
+
+**What refuses the orders then:** the rear lidar's trolley detection is not in use (`rear.source` `monitor`, not
+calibrated), so the trolley state is unknown and every order is refused. That refusal is the very thing under test, so D3
+and every test marked `[MOTION IF IT FAILS]` count as motion tests: cleared floor, E-stop person in place.
 
 ### D1. Broker listens on the right address only `[NO MOTION]`
 
@@ -795,6 +803,7 @@ Result: ________ Date: ________ Initials: ________
   3. Read a full `state` message.
   4. Check the station screen.
   5. Check the AGV's Run page still works.
+- **Gate for D9 to D11:** `NOT_READY` must show `TROLLEY_UNKNOWN`. If it is missing, `station.no_trolley_run` is still on and an order can move the AGV: stop here.
 - **Expected:** retained `ONLINE`. `state` at 1 s or quicker. `loads` key missing. `NOT_READY` has at least `NOT_AUTO`, `NOT_AT_HOME`, `TROLLEY_UNKNOWN`, `REAR_FIELD_UNKNOWN`, and `LOCALIZATION_NOT_READY` until a scan match is confirmed. `operatingMode` is `MANUAL`. `headerId` goes up by 1. The station does not display `powerSupply`, which is a placeholder.
 - **Confirm by:** watcher window, station screen.
 
@@ -856,7 +865,7 @@ Result: ________ Date: ________ Initials: ________
 ### D9. Order refused with no lidar, at home and in AUTO `[MOTION IF IT FAILS]`
 
 - **Purpose:** the fail-safe the whole rollout rests on: unknown trolley means no departure.
-- **Before you start:** D8 passed. AGV at HOME-N, At home pressed, READY, selector AUTO. Rear lidar's trolley detection not in use (`rear.source` `none` or `monitor`).
+- **Before you start:** D8 passed. `station.no_trolley_run` is `false` and `NOT_READY` shows `TROLLEY_UNKNOWN` **now**, or the order in step 2 makes the AGV leave. AGV at HOME-N, At home pressed, READY, selector AUTO. Rear lidar's trolley detection not in use (`rear.source` `none` or `monitor`).
 - **Steps:**
   1. Press the E-stop. Send a correct MRU1 order. Read `state`.
   2. Release, RESET. Clear the floor. E-stop person ready. Send the order again.
@@ -889,12 +898,12 @@ Result: ________ Date: ________ Initials: ________
 | D10.11 | `stopPause` instant action | `FAILED`, `INVALID_INSTANT_ACTION` | | | |
 | D10.12 | `trigger` instant action | `FAILED`, `INVALID_INSTANT_ACTION` | | | |
 | D10.13 | `cancelOrder` with no order active | `FAILED`, `NO_ORDER_TO_CANCEL` | | | |
-| D10.14 | Bridge connected. Publish the order with the retain flag set and a fresh `seenStateHeaderId`. MQTT 3.1.1 clears the flag on delivery to a subscription that already exists, so the AGV sees a normal order. **Only with the lidar absent, never later.** Clear it at once with an empty retained message | Handled as a normal order: `DEPARTURE_REFUSED`, `TROLLEY_UNKNOWN` | | | |
+| D10.14 | Bridge connected. Publish the order with the retain flag set and a fresh `seenStateHeaderId`. MQTT 3.1.1 clears the flag on delivery to a subscription that already exists, so the AGV sees a normal order. **Only while `NOT_READY` shows `TROLLEY_UNKNOWN`, never otherwise.** Clear it at once with an empty retained message | Handled as a normal order: `DEPARTURE_REFUSED`, `TROLLEY_UNKNOWN` | | | |
 
 ### D11. Station holds back `[MOTION IF IT FAILS]`
 
 - **Purpose:** with `NOT_READY` showing, the station sends nothing.
-- **Before you start:** D9 passed. AGV at home in AUTO, floor cleared, E-stop person in place. Real station running. Test sender closed.
+- **Before you start:** D9 passed and `NOT_READY` still shows `TROLLEY_UNKNOWN`. AGV at home in AUTO, floor cleared, E-stop person in place. Real station running. Test sender closed.
 - **Steps:**
   1. Press MRU1 button A.
   2. Watch the `order` topic for 60 s, as user `watch`. D2 proved this watcher would show an order.
