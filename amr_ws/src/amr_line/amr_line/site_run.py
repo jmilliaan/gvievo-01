@@ -754,6 +754,9 @@ class SiteRun(TapeRun):
             return f"zone {z['zone']}: the station REJECTED the request ({rid}); Reset ends the trip"
         if st == "GRANTED":
             return f"zone {z['zone']} granted, but the station link is down: waiting for it"
+        if not self.zc.link_up(self._now):
+            # 2026-12-18 and 12-21: the Wi-Fi was gone and this read "no answer from the station" for minutes.
+            return f"waiting for zone {z['zone']}: no link to the station (Wi-Fi)"
         if rid and self.zc.queued(rid):
             return f"waiting for zone {z['zone']}: queued (the other AGV is in it)"
         return f"waiting for zone {z['zone']}: asked, no answer from the station yet"
@@ -898,10 +901,24 @@ class SiteRun(TapeRun):
                 # Every point further on is at least the cruise, further away: none can bind.
                 if math.sqrt(v_c * v_c + 2.0 * a * d) * vehicle.RPM_PER_MPS >= top:
                     break
+        ceiling = self._slow_area(S, ceiling)
         if self._creeping is not None:
             ceiling = min(ceiling, self.creep)
         self._ceiling = ceiling
         self._high = ceiling > cruise + 1.0
+
+    def _slow_area(self, S, ceiling):
+        """The ceiling, down to AUTO_SLOW_RPM inside a slow area and by the time it starts (2026-12-22).
+        Whatever the position's health: it only takes speed away."""
+        slow = min(self.cruise, vehicle.AUTO_SLOW_RPM)
+        a = self.a_rpm_s * vehicle.MPS_PER_RPM
+        v = slow * vehicle.MPS_PER_RPM
+        for lo, hi, _id in getattr(self.route, "slow", ()):
+            if S is None or S >= hi:
+                continue
+            d = max(0.0, lo - S - ENVELOPE_MARGIN_M)
+            ceiling = min(ceiling, math.sqrt(v * v + 2.0 * a * d) * vehicle.RPM_PER_MPS)
+        return ceiling
 
     # -- display ---------------------------------------------------------------------------
     def serving(self):

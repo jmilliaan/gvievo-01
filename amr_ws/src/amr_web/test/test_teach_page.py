@@ -112,6 +112,9 @@ def test_high_speed_areas_are_drawn_by_the_engineer_on_the_teaching_map(tmp_path
     assert r.status_code == 200 and "NORMAL+ there" in r.get_json()["message"]
     assert json.load(open(areas)) == {"H-1": {"polygon": sq, "kind": "plus"}}
     assert tapegraph_view.view(sd, str(tmp_path))["areas"][0]["kind"] == "plus"
+    r = client.post("/api/line/areas", json={"id": "S-1", "polygon": sq, "kind": "slow"})
+    assert r.status_code == 200 and "SLOW there" in r.get_json()["message"]
+    assert client.post("/api/line/areas", json={"id": "S-1", "delete": True}).status_code == 200
     for bad_kind in ("turbo", None, 1):
         r = client.post("/api/line/areas", json={"id": "H-1", "polygon": sq, "kind": bad_kind})
         assert r.status_code == 422 and "kind" in r.get_json()["message"], bad_kind

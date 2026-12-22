@@ -1226,7 +1226,8 @@ class LineFollowNode(LeanNode):
                 field_clear=None if i is None else i.field_clear, auto=None if i is None else i.panel_auto,
                 link=None if i is None else i.drive_link,
                 torque_off=None if i is None else i.torque_off,
-                panel_valid=None if i is None else i.panel_valid)
+                panel_valid=None if i is None else i.panel_valid,
+                scale=None if i is None else i.warning_scale)  # < 1: a warning field slows or stops it
         if state in (lj.DONE, lj.FAULT, lj.IDLE):
             log.end(f"{lj.STATE_NAMES[state]} {job.reason}")
 

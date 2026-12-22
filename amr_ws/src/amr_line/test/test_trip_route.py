@@ -207,3 +207,18 @@ def test_curved_tape_and_the_metre_after_it_are_no_zone_even_inside_an_area():
     assert zones[0][1] < 20.0 - trr.CURVE_CHORD_M / 2 + 0.01
     # a looser limit (a gentle site) keeps the old behaviour on this straight
     assert trr.area_ranges(r.segments, AREAS, kappa_max=100.0)[0][0] == pytest.approx(21.0)
+
+
+def test_slow_ranges_keep_the_bends_and_short_pieces():
+    class Bend:
+        id = "L"
+
+        class line:                                 # noqa: N801 - a leg's line: 2 m, a 90 deg corner midway
+            @staticmethod
+            def point(s):
+                return (s, 0.0, 0.0) if s < 1.0 else (1.0, s - 1.0, 1.5708)
+
+    box = {"B": [[0.8, -0.2], [1.2, -0.2], [1.2, 0.3], [0.8, 0.3]]}
+    (a, b, aid), = trr.slow_ranges([(10.0, Bend, 0.0, 2.0)], box)
+    assert aid == "B" and a == pytest.approx(10.8, abs=0.06) and b == pytest.approx(11.3, abs=0.06)
+    assert trr.slow_ranges([(10.0, Bend, 0.0, 2.0)], {}) == []

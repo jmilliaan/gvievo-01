@@ -711,3 +711,23 @@ def test_a_u_turn_point_at_the_release_pivots_on_the_start_after_the_release():
     go_on(w)
     assert w.until(lambda: w.job.state == lj.DONE, 200.0), (w.job.reason, w.S)
     assert "served" in w.job.reason
+
+
+def test_a_slow_area_holds_its_speed_from_its_start_and_the_cruise_is_back_after_it(monkeypatch):
+    """2026-12-22, the S-bend before J-N: 0.48 m/s took the tape to the sensor's edge, 0.40 did not."""
+    monkeypatch.setattr(vehicle, "AUTO_SLOW_RPM", 1000.0)    # this site already cruises at 0.40 m/s
+    w = plus_world({})
+    w.job.trip_call("M1", w.t)
+    w.start()
+    parked_at(w, "ATT")
+    go_on(w)
+    a = w.S + 2.0
+    w.route.slow = [(a, a + 2.0, "BEND")]
+    seen = []
+    while w.S < a + 4.0 and w.job.state == lj.RUNNING:
+        w.tick()
+        seen.append((w.S, w.job.diag.get("v_base", 0.0)))
+    slow = 1000.0
+    inside = [v for S, v in seen if a <= S < a + 2.0]
+    assert inside and max(inside) <= slow + 10.0 and min(inside) >= slow - 10.0
+    assert max(v for S, v in seen if S > a + 2.0) == pytest.approx(CRUISE, abs=2.0)

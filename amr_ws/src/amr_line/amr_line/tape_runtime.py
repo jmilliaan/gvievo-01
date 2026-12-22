@@ -234,7 +234,7 @@ class TapeRuntime:
         if self.graph is None:
             raise tg.RouteError(f"no active tape graph ({self.detail})")
         return trip_route.compile_trip(trip, self.m, self.graph, junction_lead_m=self.p.junction_lead_m,
-                                       areas=self._areas(), release=self.zones())
+                                       areas=self._areas(), release=self.zones(), slow=self._slow_areas())
 
     def zones(self):
         """The RELEASE zones of the active map revision ({id: polygon}), read fresh like the speed
@@ -246,6 +246,11 @@ class TapeRuntime:
         """The high-speed areas of the active map revision, read fresh: an area drawn on the map
         counts from the next trip on, with no rebuild."""
         return store.load_areas(self.state_dir, self.sel["map_id"], self.sel["map_revision"]) \
+            if self.sel is not None else {}
+
+    def _slow_areas(self):
+        """The slow areas of the active map revision, read fresh like the speed areas."""
+        return store.load_slow(self.state_dir, self.sel["map_id"], self.sel["map_revision"]) \
             if self.sel is not None else {}
 
     def begin_trip(self, route):
