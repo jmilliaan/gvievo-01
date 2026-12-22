@@ -109,7 +109,7 @@ def test_suite_pins_the_reference_profile():
     # calls on since 2026-11-24 (contract v1.6), with no rear scanner: the green START at HOME confirms
     # the trolleys off (no_trolley_run, 2026-11-25), as on agv-01.
     check("agv-02 is a station vehicle (station on, no rear scanner, no_trolley_run)",
-          two["station"]["enabled"] and two["rear"]["source"] == "none" and two["station"]["no_trolley_run"])
+          two["station"]["enabled"] and two["rear"]["source"] != "scanner" and two["station"]["no_trolley_run"])
 
 
 # The wiring source of truth (documentation/electrical/01-schematic/io-mapping.md, read only:

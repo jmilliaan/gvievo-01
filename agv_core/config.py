@@ -355,6 +355,8 @@ station.*  (manuals/station-call-plan.md)
 
 rear.*  (manuals/station-call-plan.md section 11)
     The rear lidar: "none" until fitted, "scanner" launches its driver and amr_base.trolley_node.
+    "monitor" launches the same two for reading only (2026-12-22): the reading goes to
+    /amr/rear/trolley_monitor, which no trip logic reads, so an uncalibrated zone cannot block a trip.
     It feeds no costmap, AMCL or mux. Every zone, count and time is a PLACEHOLDER until the
     calibration at P8. Trolley detection is not personnel protection: a person in the zone reads
     as a trolley. The rear safety field does that job, in hardware.
@@ -1460,8 +1462,8 @@ def _check_station(g, check):
 def _check_rear(g, check):
     """The rear block (manuals/station-call-plan.md P4). Order and range only: the values are
     placeholders until the calibration at P8."""
-    check(g("REAR_SOURCE") in ("none", "scanner"),
-          f"rear.source must be none or scanner, got {g('REAR_SOURCE')!r}")
+    check(g("REAR_SOURCE") in ("none", "monitor", "scanner"),
+          f"rear.source must be none, monitor or scanner, got {g('REAR_SOURCE')!r}")
     check(0 <= g("REAR_FIELD_OUTPUT_INDEX") <= 7, "rear.field_output_index must be in 0..7")
     check(g("REAR_NO_TROLLEY_CASE") == -1 or g("REAR_NO_TROLLEY_CASE") > 0,
           "rear.no_trolley_case must be -1 (not set) or above 0: the driver reports 0 for no case data")

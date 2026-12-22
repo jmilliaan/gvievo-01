@@ -29,7 +29,7 @@ Domain guard: real:=true needs ROS_DOMAIN_ID=10; real:=false refuses it.
 import os
 import sys
 
-from agv_core import config, paths
+from agv_core import config, paths, scanner_config
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
@@ -58,7 +58,7 @@ def _compose(context):
     supervised = cfg("supervised").perform(context).lower() == "true"
     gate = {"require_supervisor": supervised}
 
-    rear_scanner = real and config.REAR_SOURCE == "scanner"
+    rear_scanner = real and scanner_config.rear_fitted(config.REAR_SOURCE)
     description = {}
     if rear_scanner:
         description = {"rear_lidar": "true", "rear_laser_x": str(config.REAR_LASER_X_M),

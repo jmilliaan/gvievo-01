@@ -1,7 +1,8 @@
 """trolley_node: /rear/scan, /rear/output_paths -> /amr/rear/trolley (station call plan 11.3).
+With rear.source "monitor" it publishes on /amr/rear/trolley_monitor instead, which no trip logic reads.
 
 Motion authority: none. It reports a state, and FollowJob reads it as an interlock. The decisions are
-in amr_base.trolley_detect. Launched only with rear.source "scanner". Respawning, not required.
+in amr_base.trolley_detect. Launched only with rear.source "scanner" or "monitor". Respawning, not required.
 
 Frozen scans: the driver's scan counter is on raw_data only, a big message at the scan rate. A
 real scanner never repeats 1000 float ranges bit for bit, so the bytes of `ranges` serve as the
@@ -15,6 +16,7 @@ import time
 
 from agv_core import alarms
 from agv_core import config as vehicle_config
+from agv_core import scanner_config
 from sensor_msgs.msg import LaserScan
 
 from amr_base import health_pub
@@ -46,7 +48,8 @@ class TrolleyNode(LeanNode):
             self.get_logger().error(
                 "sick_safetyscanners2_interfaces is not installed: the rear field stays UNKNOWN"
             )
-        self._pub = self.create_publisher(TrolleyState, "/amr/rear/trolley", RELIABLE_1)
+        self._pub = self.create_publisher(
+            TrolleyState, scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE], RELIABLE_1)
         self._pub_event = self.create_publisher(Event, "/amr/events", 50)
         self._silent = False
         self._last = None
@@ -97,7 +100,7 @@ class TrolleyNode(LeanNode):
             self._last = (state, rear_field)
             self.get_logger().info(f"trolley {state} rear field {rear_field} case {rear_case}: {m.detail}")
         self._health.publish(now, lambda: [health_pub.rear_row(
-            now, now - self._health_t0, self.detect, vehicle_config.REAR_SOURCE == "scanner")])
+            now, now - self._health_t0, self.detect, scanner_config.rear_fitted(vehicle_config.REAR_SOURCE))])
 
 
 def main() -> None:

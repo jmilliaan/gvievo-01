@@ -259,6 +259,25 @@ def test_the_rear_source_follows_its_own_setting_not_the_switch(monkeypatch):
     assert c["exes"].count("robot_state_publisher") == 1
 
 
+def test_rear_monitor_runs_the_driver_and_stays_out_of_the_trip_logic(monkeypatch):
+    """rear.source "monitor" (2026-12-22): the lidar is read, on a topic line_follow_node never reads."""
+    import pathlib
+
+    from agv_core import config, scanner_config
+    from amr_line import line_follow_node
+
+    monkeypatch.setattr(config, "REAR_SOURCE", "monitor")
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
+    c = compose("base.launch.py", real="true")
+    assert "trolley_node" in c["exes"] and "rear_scanner.launch.py" in c["includes"]
+    src = pathlib.Path(line_follow_node.__file__).read_text()
+    assert '"%s"' % scanner_config.REAR_TOPICS["scanner"] in src
+    assert scanner_config.REAR_TOPICS["monitor"] not in src
+    monkeypatch.setattr(config, "REAR_SOURCE", "none")
+    c = compose("base.launch.py", real="true")
+    assert "trolley_node" not in c["exes"] and "rear_scanner.launch.py" not in c["includes"]
+
+
 def test_the_rear_scanner_stays_off_the_front_topics():
     ld = get_launch_description_from_any_launch_file(os.path.join(LAUNCH, "rear_scanner.launch.py"))
     nodes = [e for e in ld.entities if isinstance(e, Node)]

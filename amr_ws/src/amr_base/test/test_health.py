@@ -82,6 +82,8 @@ def test_the_profile_says_what_is_fitted():
     assert not f["rear_scanner"] and not f["station_link"] and f["dio"] and f["drive_left"]
     cfg.REAR_SOURCE, cfg.STATION_ENABLED = "scanner", True
     assert health.configured(cfg)["rear_scanner"] and health.configured(cfg)["station_link"]
+    cfg.REAR_SOURCE = "monitor"
+    assert health.configured(cfg)["rear_scanner"]
     assert set(health.configured(config)) == set(health.DEVICES)  # the real profile loads
 
 

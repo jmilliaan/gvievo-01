@@ -23,7 +23,7 @@ import traceback
 from typing import Any
 
 import rclpy
-from agv_core import disk, health, paths, se2
+from agv_core import disk, health, paths, scanner_config, se2
 from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid
@@ -298,13 +298,13 @@ class RosAdapter(LeanNode):
                                      callback_group=g)
         except ImportError:
             self.get_logger().warn("no DeviceHealth (amr_interfaces not rebuilt): no device health rows")
-        # The rear scanner's trolley verdict (rear.source "scanner" only): is its scan usable.
+        # The rear scanner's trolley verdict (rear.source "scanner" or "monitor"): is its scan usable.
         self._rear_source = str(_cfg("REAR_SOURCE", "none"))
         self._trolley, self._trolley_t = None, 0.0
-        if self._rear_source == "scanner":
+        if scanner_config.rear_fitted(self._rear_source):
             from amr_interfaces.msg import TrolleyState  # noqa: PLC0415
 
-            self.create_subscription(TrolleyState, "/amr/rear/trolley", self._on_trolley, LATCHED,
+            self.create_subscription(TrolleyState, scanner_config.REAR_TOPICS[self._rear_source], self._on_trolley, LATCHED,
                                      callback_group=g)
         # The front scanner's status_overview (WP-E4): config_state / error_info_code, read when its
         # State appears and on each level change. Guarded: the service type or the driver may be absent.

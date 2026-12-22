@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from agv_core import alarms as cat
-from agv_core import health
+from agv_core import health, scanner_config
 from agv_core import position_status as pos
 
 from amr_base import drive_state, hold_policy, scanner_health
@@ -226,7 +226,7 @@ def standing(state: dict[str, Any]) -> list[dict]:
             add("SCANNER_STALE", f"last scan {scan_age:.0f} s ago")
     # The scanners' own diagnosis (WP-E4): why a field reads violated. Only on a fresh scan: after
     # a data loss the driver's State keeps its last values (scanner_health).
-    rear_on = state.get("rear_source") == "scanner"
+    rear_on = scanner_config.rear_fitted(state.get("rear_source"))
     trolley = state.get("trolley") or {}
     fresh = {"front": scan_age is not None and scan_age <= SCAN_STALE_S,
              "rear": bool(trolley) and trolley.get("state_name", "UNKNOWN") != "UNKNOWN"}

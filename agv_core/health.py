@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from agv_core import scanner_config
+
 # APPEND ONLY: the index is the DeviceHealth.device value (amr_base/wire.py).
 DEVICES = (
     "drive_left",
@@ -404,7 +406,7 @@ def configured(cfg) -> dict[str, bool]:
         "mls_track": True,
         "mls_gyro": bool(getattr(cfg, "IMU_ENABLED", True)),
         "dio": bool(getattr(cfg, "DIO_ENABLED", True)),
-        "rear_scanner": getattr(cfg, "REAR_SOURCE", "none") == "scanner",
+        "rear_scanner": scanner_config.rear_fitted(getattr(cfg, "REAR_SOURCE", "none")),
         "station_link": bool(getattr(cfg, "STATION_ENABLED", False)),
     }
 
