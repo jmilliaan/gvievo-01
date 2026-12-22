@@ -278,11 +278,11 @@ def test_reseat_past_the_u_turn_is_the_return_leg_and_skips_what_is_behind():
 
 # ---- the panel's End trip -----------------------------------------------------------------------
 
-def test_end_press_fires_once_after_two_seconds_of_reset():
+def test_end_press_fires_once_after_1_2_seconds_of_reset():
     p = end_combo.EndPress()
     assert not p.tick(0.0, True, False, True, True)
-    assert not p.tick(1.9, True, False, True, False)
-    assert p.tick(2.0, True, False, True, False)
+    assert not p.tick(1.1, True, False, True, False)
+    assert p.tick(1.25, True, False, True, False)
     assert not p.tick(4.0, True, False, True, False), "once per hold"
     assert not p.tick(4.1, True, False, False, False)
 

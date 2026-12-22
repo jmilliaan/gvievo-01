@@ -418,7 +418,7 @@ LINE_STALE_S = 3.0      # LineState comes at 1 Hz: older than this, it may descr
 LOCALIZE_STEPS = (
     "Turn the selector to MANUAL.",
     "Drive the vehicle to HOME.",
-    "Hold the yellow RESET and the green START together for 0.5 s.",
+    "Hold the yellow RESET and the green START together for 0.3 s.",
 )
 # The front panel's buttons by place (documentation/operation-manual/images/IMG-04-02.svg): left recess
 # RESET over START, right recess E-STOP over the MANUAL/AUTO selector. The Home page draws them.
@@ -534,7 +534,7 @@ def home_tile(state: dict[str, Any], rows: list[dict], position: dict | None = N
         ]
         return tile("lost", TILE_WARN, NOT_LOCALIZED, None, position["status"],
                     "Localize at HOME with the panel buttons:", steps, blink=True, press=("reset", "start"),
-                    press_text="Press together, 0.5 s")
+                    press_text="Press together, 0.3 s")
     if loc == "checking":
         return tile("checking", TILE_WARN, CHECKING_POSITION, None, position["status"],
                     "Keep the vehicle still at HOME.")

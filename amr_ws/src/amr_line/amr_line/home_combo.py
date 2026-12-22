@@ -1,5 +1,5 @@
 """At home from the panel: Start and Reset held together for HOLD_S, selector MANUAL (2026-11-11;
-0.5 s since 2026-12-16, owner, was 1 s).
+0.3 s since 2026-12-22, owner, was 0.5 s, 1 s).
 Pure and clock-fed: monotonic seconds in, one "fire" out per hold.
 
 The same press as the web's At home (line_follow_node._at_home), by a person at the vehicle:
@@ -17,7 +17,7 @@ It decides nothing about motion: the caller makes the At home request, which the
 in a job that is running, with wheels moving, or under AUTO with station calling on.
 """
 
-HOLD_S = 0.5
+HOLD_S = 0.3      # owner, 2026-12-22 (was 0.5, 1.0)
 
 
 class HomeCombo:

@@ -27,7 +27,7 @@ What already survives and stays as it is: the `estop` hold (O-3), the `field` au
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | **A short Reset never ends a trip.** It reverses the rest of station-call O13 and the second half of O-3 ("a Reset in any other non-idle hold still aborts"). While RUNNING, Reset still stops the AGV: it becomes a hold `operator` that keeps the trip. In FAULT, Reset clears the fault to a hold that keeps the trip (R3) | **Yes.** It removes the most common way a trip is lost by accident |
-| D2 | **The deliberate "End trip" gesture**, now that Reset does not do it: (a) an **End trip** button on the Run page, which is `/amr/line/clear`, allowed in FAULT; (b) **Reset held 2 s**, AUTO or MANUAL (owner 2026-12-22; was 3 s, AUTO only); (c) both | **(c).** (a) for the engineer, (b) for the operator at the cabinet. Neither is a safety reset, so the "physical Reset only" rule of emergency plan §4 is untouched |
+| D2 | **The deliberate "End trip" gesture**, now that Reset does not do it: (a) an **End trip** button on the Run page, which is `/amr/line/clear`, allowed in FAULT; (b) **Reset held 1.2 s**, AUTO or MANUAL (owner 2026-12-22; was 3 s, AUTO only); (c) both | **(c).** (a) for the engineer, (b) for the operator at the cabinet. Neither is a safety reset, so the "physical Reset only" rule of emergency plan §4 is untouched |
 | D3 | **MANUAL during a trip keeps the trip** (hold `manual`). Back in AUTO it never resumes by itself: a physical Start, the warning, and the position checks of R4 | **Yes.** The 2026-09-17 phantom-MANUAL case is covered by the coincidence guard in `panel_io` |
 | D4 | **A trip after a restart**: (a) restore it as a **local continuation**: the station sees the order aborted, as today, and Z1 is held until cleared there. The AGV carries on with the trip's stops as a local trip, Start at each. No contract change. (b) resume the **same orderId**: contract v1.7, the gvievo-sta session, and fresh requestIds | **(a) now**, (b) only if the station side asks for it |
 | D5 | **Operation manual text.** Rev A (sent to TÜV) says RESET "stops the vehicle and ends the run" (4.x control table, 10.6 table and text). D1 changes that | Rev B item. The owner decides when Rev B goes out |
@@ -79,7 +79,7 @@ What already survives and stays as it is: the `estop` hold (O-3), the `field` au
   It calls `_trip_abort("ended by the operator")`, so the order ends TRIP_ABORTED and the station holds
   Z1 as today.
 - Run page: **End trip** button with an in-page confirm (no browser dialog), shown only with a trip.
-- Panel: a new pure helper, like `home_combo.py`: Reset held `END_HOLD_S` = 2 s, AUTO or MANUAL, on a
+- Panel: a new pure helper, like `home_combo.py`: Reset held `END_HOLD_S` = 1.2 s, AUTO or MANUAL, on a
   valid image, counted from its own rising edge, once per hold. Start also held
   or an invalid image → start over, so it can never collide with At home (MANUAL, Start + Reset 1 s).
   The first edge of that press is already R1's "hold, keep the trip", so holding it on only adds the end.
@@ -211,7 +211,7 @@ power cycle clears is in the module or the network.
 
 **R10. Documents.**
 - **Operation manual (Rev B, D5):**
-  - RESET's row in the control table and 10.6 (Reset holds, Reset held 2 s ends the trip);
+  - RESET's row in the control table and 10.6 (Reset holds, Reset held 1.2 s ends the trip);
   - a new section "Continue a trip after a stop" (E-stop, DIO, MANUAL, off the tape, I am at, after a
     restart);
   - the alarm table: `TRIP_HELD_RESET`, `TRIP_POSITION_NEEDED`, `TRIP_RESTORED`, `DIO_DOWN`.
@@ -263,7 +263,7 @@ Differences from the plan text above:
 - **R1:** only for a trip under way. A Start from HOME still in its warning, plain runs and guided runs
   keep today's Reset.
 - **R2:** End trip is `/amr/line/trip end` and the Run page's Clear button, which reads **End trip**
-  during a trip and asks to confirm. Reset held 2 s is `amr_line/end_combo.py`. `clear()` is still
+  during a trip and asks to confirm. Reset held 1.2 s is `amr_line/end_combo.py`. `clear()` is still
   refused in FAULT with calling on.
 - **R3:**
   - Hold causes are `off_tape` (tape lost, kink and post-U-turn search) and `relocate` (every SiteRun
@@ -307,7 +307,7 @@ Laptop tests prove only the logic. Each step needs these on the vehicle; none ha
 | R1 | Reset while RUNNING on a trip, then Start | stops, holds `operator`, continues, serves the next stop at the right place |
 | R1 | E-stop while parked at a stop, release, Reset, Start | the trip goes on from that stop |
 | R1 | Scanner field stop, press Reset during it | the trip is kept; it resumes after the field clears (or on Start) |
-| R2 | Reset held 2 s; End trip on the Run page | the trip ends; the station holds Z1 as today |
+| R2 | Reset held 1.2 s; End trip on the Run page | the trip ends; the station holds Z1 as today |
 | R3 | Lift the AGV off the tape (MANUAL jog 0.3 m sideways), back on, AUTO, Start | continues; the next stop within the usual stop tolerance |
 | R4 | MANUAL jog 1 m back along the tape, AUTO, Start | continues; S agrees with AMCL within 0.1 m |
 | R4 | MANUAL pivot 90°, back on the tape, AUTO, Start | refused: "position needed" |

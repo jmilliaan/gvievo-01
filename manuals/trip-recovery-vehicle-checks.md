@@ -29,7 +29,7 @@ cd ~/agv_can && python3 tests/run_all.py
 | # | Assumption | Where | How to check |
 |---|---|---|---|
 | 1 | Encoder counts (6064h) keep coming while STO holds and while the drives are in standby | the MANUAL spell travel, the locator through any hold | E-stop pressed, push the AGV 0.5 m, watch `/wheel_states` counts change |
-| 2 | `PanelState.start_held` / `reset_held` are published (built amr_interfaces) | Reset held 2 s = End trip (`end_combo.py`) | AUTO, then again in MANUAL, trip under way: short Reset → holds `operator`; Reset held 2 s → trip ends (event "end trip (panel: Reset held 2 s)") |
+| 2 | `PanelState.start_held` / `reset_held` are published (built amr_interfaces) | Reset held 1.2 s = End trip (`end_combo.py`) | AUTO, then again in MANUAL, trip under way: short Reset → holds `operator`; Reset held 1.2 s → trip ends (event "end trip (panel: Reset held 1.2 s)") |
 | 3 | `wheels_still` is true at rest and false while jogging | the yaw of a MANUAL spell is integrated only while moving | Jog 1 m straight under MANUAL, back to AUTO, Start; the event "back in AUTO after MANUAL (x m, y deg)" must show about 1 m and a few degrees. On agv-02 watch the gyro bias |
 | 4 | The MLS reports `has_track` false with no tape under it | Start is refused off the tape after `off_tape` / MANUAL | Lift the sensor off the tape: Start refused "the tape is not under the sensor" |
 | 5 | AMCL's last pose is fresh enough at standstill (`_last_pose_here`: within 0.2 m of travel) | I am at's AMCL check | After a jog AMCL may not have updated: I am at then answers "not checked against AMCL", seeds `/initialpose`, and AMCL goes CHECKING. Confirm the scans as after At home, and check that READY comes back |
@@ -67,7 +67,7 @@ cd ~/agv_can && python3 tests/run_all.py
    continues, and the U-turn and HOME are right.
 6. I am at with a wrong stop picked while AMCL is READY: refused.
 7. Pull the DIO Ethernet 15 s while RUNNING, plug it back in, Start: `panel` hold, then continues.
-8. End trip on Run, and Reset held 2 s: the trip ends; the station holds Z1 as for any early end.
+8. End trip on Run, and Reset held 1.2 s: the trip ends; the station holds Z1 as for any early end.
 
 ## 5. Not built (deliberately)
 

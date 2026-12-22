@@ -354,7 +354,7 @@ map**). Home's **Set position** button opens this tab.
    **Confirm** are greyed out while another map is in view, and a pose drawn on a
    map that is no longer the AMCL map is refused.
 2. At HOME press **At home** (the taught pose, also on the Home page), or on the vehicle's panel, selector
-   MANUAL, hold **Start and Reset together for 0.5 s** (2026-11-11; same checks, logged as "panel"): the AGV confirms by itself in
+   MANUAL, hold **Start and Reset together for 0.3 s** (2026-11-11, 0.3 s since 2026-12-22; same checks, logged as "panel"): the AGV confirms by itself in
    about 3 to 6 s, and step 3 is only needed if it can't, in which case Home says why. Elsewhere press **Set initial
    pose on map**, press the vehicle's real position on the map, **drag towards the
    way it faces** and release; **Pose = survey mark** puts it on the map's floor
@@ -643,7 +643,7 @@ engineer's note. Generated from `agv_core/alarms.py`.
 | `AT_STATION` | info | Parked at a station | Press Start when the station work is done; it moves after the start delay. | A trip's machine stop (position engine): a measured stop over stop_distance_m, then a LineState HOLD with cause 'station'. The Home stop ends the run (DONE) instead. |
 | `START_REFUSED_NO_TROLLEY` | info | Start refused: no trolley detected | Hitch the trolley, then press Start. | station.enabled: a Start at ATT or ME-n needs the rear lidar to read a trolley. The press is dropped, not remembered. Check the zone calibration if a trolley is on (rear.* in the profile). |
 | `START_REFUSED_TROLLEY_ON` | info | Start refused: a trolley is still detected | Unhitch the trolley and move it clear, then press Start. | station.enabled: a Start at MW-n needs the rear lidar to read no trolley. Also refused while the trolley stands in the zone unhitched (plan O9). A person in the zone reads the same. |
-| `TRIP_HELD_RESET` | info | Stopped by Reset: the trip goes on | Press Start to continue the trip. To end it instead, hold Reset for 2 s (or End trip on Run). | Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a trip holds it and never ends it; Reset held 2 s (AUTO or MANUAL), or Run -> End trip, ends it. |
+| `TRIP_HELD_RESET` | info | Stopped by Reset: the trip goes on | Press Start to continue the trip. To end it instead, hold Reset for 1.2 s (or End trip on Run). | Line layer hold cause 'operator' (manuals/trip-recovery-plan.md D1, 2026-12-09): a Reset during a trip holds it and never ends it; Reset held 1.2 s (AUTO or MANUAL), or Run -> End trip, ends it. |
 
 ### Cleared by: reset button
 

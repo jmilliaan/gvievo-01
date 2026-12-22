@@ -175,7 +175,7 @@ def test_at_home_arms_the_check_and_a_recovery_keeps_the_locator_and_baseline(no
 @pytest.mark.parametrize("auto", [True, False])
 @pytest.mark.parametrize("node", [True], indirect=True)
 def test_reset_held_alone_ends_the_trip_in_auto_and_manual(node, auto):
-    """Owner, 2026-12-22: 2 s, and under MANUAL too. Start with it (At home) never does."""
+    """Owner, 2026-12-22: 1.2 s, and under MANUAL too. Start with it (At home) never does."""
     from amr_line import end_combo
 
     asked = []
@@ -187,7 +187,7 @@ def test_reset_held_alone_ends_the_trip_in_auto_and_manual(node, auto):
     _buttons(node, auto, False, False)
     _buttons(node, auto, False, True, reset_edge=True)
     _buttons(node, auto, False, True)
-    assert asked == ["panel: Reset held 2 s"]
+    assert asked == ["panel: Reset held 1.2 s"]
 
 
 @pytest.mark.parametrize("node", [True], indirect=True)

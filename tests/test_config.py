@@ -263,8 +263,8 @@ def test_config_profile():
             lambda d: d["panel"].pop("start_hold_s"), "missing key")
     refuses("a negative Start hold is refused",
             lambda d: d["panel"].update(start_hold_s=-0.1), "start_hold_s")
-    refuses("a Start hold over 2 s is refused",
-            lambda d: d["panel"].update(start_hold_s=2.5), "start_hold_s")
+    refuses("a Start hold over 1.2 s is refused",
+            lambda d: d["panel"].update(start_hold_s=1.3), "start_hold_s")
     check("a Start hold of 0 (the edge alone) loads",
           load_with(lambda d: d["panel"].update(start_hold_s=0.0)) is None, "refused")
     # Line sensor (mls-marker-plan, 2026-10-09): markers off until the bench passes.

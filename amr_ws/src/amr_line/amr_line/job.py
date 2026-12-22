@@ -2498,7 +2498,7 @@ class FollowJob:
         return bool(self.order.departed and self.state in (HOLD, FAULT) and i is not None and i.wheels_still)
 
     def _order_end_trip(self):
-        """End a held station order: TRIP_ABORTED, as Reset held 2 s. Nothing moves, a FAULT stays. The
+        """End a held station order: TRIP_ABORTED, as Reset held 1.2 s. Nothing moves, a FAULT stays. The
         AGV is not at HOME until someone presses At home there, even if it stopped beside it."""
         why = "ended from the station"
         if self.state != FAULT:

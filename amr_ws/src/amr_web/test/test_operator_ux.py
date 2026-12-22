@@ -1038,7 +1038,7 @@ def test_not_localized_walks_through_the_panel_press_ticking_the_selector():
     assert "RESET" in view.LOCALIZE_STEPS[2] and "START" in view.LOCALIZE_STEPS[2]
     # the page rings these two on its panel drawing, whatever the selector says
     assert auto["press"] == manual["press"] == ["reset", "start"]
-    assert manual["press_text"] == "Press together, 0.5 s"
+    assert manual["press_text"] == "Press together, 0.3 s"
     assert set(manual["press"]) <= set(view.PANEL_BUTTONS)
 
 
