@@ -92,7 +92,13 @@ reload_driver() {  # <why>
     return 1
   fi
   echo "$1: reloading iwlwifi"
-  if modprobe -r iwlmvm iwlwifi 2>&1 && modprobe iwlwifi 2>&1; then
+  # Only iwlwifi: Ubuntu's /etc/modprobe.d/iwlwifi.conf has a remove rule that takes iwlmvm out itself and
+  # fails when iwlmvm is already gone. "modprobe -r iwlmvm iwlwifi" therefore failed every time (7 of 7,
+  # 2026-12-10..21) and left no driver at all until the next power cycle. So also: whatever the removal
+  # says, always load the driver again.
+  modprobe -r iwlwifi 2>&1 || echo "iwlwifi removal failed, loading it again anyway"
+  # iwlmvm pulls in iwlwifi, and also covers a removal that took out only iwlmvm.
+  if modprobe iwlmvm 2>&1; then
     echo "iwlwifi reloaded"
   else
     echo "iwlwifi reload failed"

@@ -21,6 +21,10 @@ esac
 """
 MODPROBE = """#!/bin/bash
 echo "modprobe $*" >>"$FAKE/calls"
+# As Ubuntu's iwlwifi remove rule: it takes iwlmvm out itself, and fails when that is already gone.
+[[ "$*" == "-r iwlmvm"* ]] && { echo "rmmod: ERROR: missing module name." >&2; exit 1; }
+[[ "$1" == -r ]] && exit "$(cat "$FAKE/rm_rc" 2>/dev/null || echo 0)"
+exit 0
 """
 
 
@@ -113,7 +117,7 @@ def test_out_of_range_only_scans(rig):
 def test_hearing_nothing_at_all_reloads(rig):
     calls = rig.run()
     assert len(reloads(calls)) == 1, rig.log
-    assert "modprobe iwlwifi" in calls
+    assert "modprobe iwlmvm" in calls
     assert "no network heard" in rig.log
 
 
@@ -168,3 +172,16 @@ def test_a_connected_link_with_operstate_not_up_is_still_repaired_through_the_br
     calls = rig.run(4.0)
     assert conups(calls) and not reloads(calls), rig.log
     assert "no answer from" in rig.log
+
+
+def test_the_reload_works_with_ubuntus_remove_rule(rig):
+    # AGV-1 2026-12-18 10:12 and 12-21 14:03: "missing module name", no driver until the next power cycle.
+    rig.set(state="20 (unavailable)")
+    calls = rig.run(4.0)
+    assert "modprobe -r iwlwifi" in calls and "iwlwifi reloaded" in rig.log, rig.log
+
+
+def test_a_failed_removal_still_loads_the_driver_again(rig):
+    rig.set(state="20 (unavailable)", rm_rc="1")
+    calls = rig.run(4.0)
+    assert calls.index("modprobe iwlmvm") > calls.index("modprobe -r iwlwifi")
