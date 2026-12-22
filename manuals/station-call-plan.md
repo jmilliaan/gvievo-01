@@ -25,6 +25,12 @@ The owner accepted the safety aspect and the automatic departure on 2026-11-06, 
 recommended defaults of section 0. That is acceptance of this design. It is not the P9 record: O1, O2 and
 the named approval in 15.2 stay open until the rear scanner exists and is verified.
 
+**Rear lidar, 2026-12-22:** fitted on both AGVs, but not as this plan assumes. It is read over Ethernet only, with no
+performance level, and its safety outputs are not wired (O1 and O2 stay open). `rear.source` is `monitor`: the trolley
+detection of section 11 runs but is not calibrated, and no trip reads it, so P8 is still owed. New and outside this plan:
+software rear fields that stop AUTO (`amr_ws/RUNBOOK.md`, "Rear lidar"). Where the text below says the rear lidar is not
+fitted, read: its trolley detection is not in use.
+
 | Phase | State |
 |---|---|
 | P0 | Repo edits done (`trip_calls` 1, its two tests, documents). The floor proof is owed, and `tape_loc.live` stays false in the repo profile (O4). **`HOME-N` is not taught on this vehicle** (V2, 2026-11-06), so no trip compiles yet |

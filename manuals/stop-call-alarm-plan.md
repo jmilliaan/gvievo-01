@@ -18,7 +18,7 @@ path.**
 | --- | --- | --- |
 | `station` | Parked at a trip or tag-table stop: attach, release, take or swap, then START | **yes** |
 | `payload` | At a U-turn with a release not recorded: "Released" on Run → Calls, then START | **yes** |
-| `trolley` | At a pivot, the rear lidar reads a trolley: move it clear, then START (no rear lidar is fitted today, so this does not occur yet) | **yes** |
+| `trolley` | At a pivot, the rear lidar reads a trolley: move it clear, then START (the rear lidar's trolley detection is not in use, so this does not occur yet) | **yes** |
 | `estop`, `rfid`, `markers`, `position`, `prereq`, `authority`, `drive_fault`, … | A fault or check, then START | no: Home and Alarms explain these |
 | `field` | Resumes by itself | no: it already has its own continuous alarm |
 | DONE at HOME (trolleys off, the next trip waits for "trolleys off") | A confirmation on the web, not a press | no (see §6, item 1) |

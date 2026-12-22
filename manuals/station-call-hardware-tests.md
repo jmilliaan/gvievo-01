@@ -737,7 +737,7 @@ Result: ________ Date: ________ Initials: ________
 
 ## 9. Group D: broker and MQTT, no motion
 
-**Why this group cannot move the AGV by design:** no rear lidar is fitted yet, so trolley state is
+**Why this group cannot move the AGV by design:** the rear lidar's trolley detection is not in use (`rear.source` `monitor` since 2026-12-22, not calibrated), so trolley state is
 unknown and every order is refused. Still, D3 and every test marked `[MOTION IF IT FAILS]` count as
 motion tests, because that refusal is the very thing under test.
 
@@ -856,7 +856,7 @@ Result: ________ Date: ________ Initials: ________
 ### D9. Order refused with no lidar, at home and in AUTO `[MOTION IF IT FAILS]`
 
 - **Purpose:** the fail-safe the whole rollout rests on: unknown trolley means no departure.
-- **Before you start:** D8 passed. AGV at HOME-N, At home pressed, READY, selector AUTO. Rear lidar not fitted.
+- **Before you start:** D8 passed. AGV at HOME-N, At home pressed, READY, selector AUTO. Rear lidar's trolley detection not in use (`rear.source` `none` or `monitor`).
 - **Steps:**
   1. Press the E-stop. Send a correct MRU1 order. Read `state`.
   2. Release, RESET. Clear the floor. E-stop person ready. Send the order again.

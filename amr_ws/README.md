@@ -34,7 +34,7 @@ from the same overlay, or custom `amr_interfaces` messages will not decode.
 | Launch | What |
 |---|---|
 | `python3 -m amr_bringup.supervisor_node --ros-args -p real:=true` | **production topology behind `amr.service`**: persistent base/web, IDLE at boot, at most one replaceable mapping/navigation layer, generation leases and bounded process-group cleanup |
-| `amr_bringup base.launch.py real:=true\|false [...]` | **the persistent base layer** (unified plan U1): one URDF publisher, mux, EKF; `real:=true` adds drive_node (can0, which also publishes `/odom_raw` and the bias-corrected `/imu/data` since 2026-11-16), panel_node (DIO) and the nanoScan3 (`scanner.launch.py`); `real:=false` adds fake base/IMU/panel, diff_drive_odom and imu_bias, and optional `scan_synth:=true`. No web, no SLAM/AMCL. Required nodes end the launch when they exit |
+| `amr_bringup base.launch.py real:=true\|false [...]` | **the persistent base layer** (unified plan U1): one URDF publisher, mux, EKF; `real:=true` adds drive_node (can0, which also publishes `/odom_raw` and the bias-corrected `/imu/data` since 2026-11-16), panel_node (DIO) the nanoScan3 (`scanner.launch.py`) and, with `rear.source` set, the rear one (`rear_scanner.launch.py`); `real:=false` adds fake base/IMU/panel, diff_drive_odom and imu_bias, and optional `scan_synth:=true`. No web, no SLAM/AMCL. Required nodes end the launch when they exit |
 | `amr_bringup mapping_layer.launch.py [maps_dir] [generation:=N] [internal:=true]` | **mode layer**: slam_toolbox + mapping_session only. One survey = one fresh instance |
 | `amr_bringup navigation_layer.launch.py map_id:=… revision:=N [generation:=N] [autostart:=false]` | **mode layer**: verified bundle → map_server, AMCL, localization_monitor, controller, behaviors, lifecycle managers, route_executor. One map = one instance |
 | `amr_bringup drivers.launch.py [lidar] [pc_loss_ms] [feedback_hz] [gyro_sign] [panel:=real\|fake]` | bench wrapper = `base real:=true`. stop `amr.service` first; drive_node/panel_node refuse otherwise (owner lock) |
@@ -118,7 +118,9 @@ made, T1-T12 and U9: `manuals/obsolete/amr_ws-decision-log.md` (historical).
 
 `station_bridge_node` speaks MQTT to the station PC (`manuals/station-call-plan.md`). Launched in base only with
 `station.enabled`. It holds no lease and no command topic; it calls `/amr/line/order` and nothing else.
-`trolley_node` (amr_base) reads the rear lidar, launched only with `rear.source: "scanner"`.
+`trolley_node` (amr_base) reads the rear lidar, launched with `rear.source: "monitor"` or `"scanner"`. It also evaluates the
+rear fields (`amr_base.rear_fields`, `/amr/rear/field`), and `cmd_mux` stops AUTO on them (`gating.RearStop`): RUNBOOK,
+"Rear lidar".
 
 ```bash
 python3 -m pytest -q src/amr_station/test                 # offline, on a fake client
