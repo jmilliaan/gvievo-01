@@ -118,7 +118,7 @@ made, T1-T12 and U9: `manuals/obsolete/amr_ws-decision-log.md` (historical).
 
 `station_bridge_node` speaks MQTT to the station PC (`manuals/station-call-plan.md`). Launched in base only with
 `station.enabled`. It holds no lease and no command topic; it calls `/amr/line/order` and nothing else.
-`trolley_node` (amr_base) reads the rear lidar, launched only with `rear.source: "scanner"`.
+`trolley_node` (amr_base) reads the rear lidar, launched with `rear.source` "scanner" or "monitor". With `rear.field_check: "stop"` cmd_mux stops AUTO on its software field and goes on after 2 s of horn (no PL).
 
 ```bash
 python3 -m pytest -q src/amr_station/test                 # offline, on a fake client

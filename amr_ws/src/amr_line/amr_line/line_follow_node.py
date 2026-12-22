@@ -58,7 +58,7 @@ from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import Imu
 from std_srvs.srv import Trigger
 
-from amr_base import drive_state, emergency, gating, hold_policy
+from amr_base import drive_state, emergency, gating, hold_policy, rear_fields
 from amr_base.diff_drive import forward as wheels_forward
 from amr_base.diff_drive import profile_geometry
 from amr_base.lean_node import LeanNode, run
@@ -114,18 +114,6 @@ _WIRE = (
 
 REAR_FIELD_FRESH_S = 0.2  # /amr/rear/field comes every 50 ms
 REAR_EVENT_S = 5.0  # at most one REAR_FIELD_OCCUPIED event in this time; the trip log has them all
-
-
-def _rear_fresh(m, t, now: float) -> bool:
-    return m is not None and now - t <= REAR_FIELD_FRESH_S
-
-
-def _side(bearing_deg: float) -> str:
-    """An AGV-frame bearing (90 left, +/-180 back, -90 right) in words."""
-    if abs(bearing_deg) > 150.0:
-        return "behind"
-    side = "left" if bearing_deg > 0.0 else "right"
-    return f"behind {side}" if abs(bearing_deg) > 110.0 else side
 
 
 class LineFollowNode(LeanNode):
@@ -922,31 +910,25 @@ class LineFollowNode(LeanNode):
     def _on_rear_field(self, m) -> None:
         self._rf, self._rf_t = m, time.monotonic()
 
-    def _rear_field(self, now: float) -> tuple[bool, str]:
-        """(clear, why not). Missing data is never clear."""
+    def _rear_field(self, now: float) -> tuple[bool, bool, str]:
+        """(clear, data lost, why not clear). Missing data is never clear."""
         m = self._rf
-        if not _rear_fresh(m, self._rf_t, now):
-            return False, "no rear field data"
-        if not m.data_ok:
-            return False, f"rear lidar: {m.detail}"
-        if not m.occupied:
-            return True, ""
-        where = "" if math.isnan(m.nearest_m) else f" at {m.nearest_m:.2f} m, {_side(m.bearing_deg)}"
-        return False, f"rear {'straight' if m.field == m.STRAIGHT else 'turning'} field occupied{where}"
+        if m is None or now - self._rf_t > REAR_FIELD_FRESH_S:
+            return False, True, "no rear lidar data"
+        return not m.occupied, not m.data_ok, rear_fields.text(m)
 
     def _rear_field_tick(self, now: float) -> None:
-        """Warn and log on a running trip (rear.field_check warn or stop). No say in the motion."""
+        """Warn (rear.field_check warn) and log on a running trip. The stop is cmd_mux's, not here."""
         if self._rf_check == "off":
             return
-        clear, why = self._rear_field(now)
+        clear, lost, why = self._rear_field(now)
         if self.triplog.active:
             self._trip_log_safe(self._trip_log_rear, now, clear, why)
         else:
             self._rf_logged = None
         code = None
         if self.job.state == lj.RUNNING and not clear:
-            seen = _rear_fresh(self._rf, self._rf_t, now) and self._rf.data_ok
-            code = "REAR_FIELD_OCCUPIED" if seen else "REAR_SCANNER_SILENT"  # lost data is not an object
+            code = "REAR_SCANNER_SILENT" if lost else "REAR_FIELD_OCCUPIED"  # lost data is not an object
         if (code and code != self._rf_warned and self._rf_check == "warn"
                 and now - self._rf_event_t.get(code, -math.inf) >= REAR_EVENT_S):
             self._rf_event_t[code] = now
@@ -995,7 +977,6 @@ class LineFollowNode(LeanNode):
         counts, per_rev, still = self._wheel_inputs(now)
         yaw, curve_yaw, v_meas, scale = self._motion_inputs(now)
         rear = self._rear(now) if self.job.calling else ("unknown", None)
-        rf_ok, rf_why = self._rear_field(now) if self._rf_check == "stop" else (None, "")
         return lj.Inputs(
             now=now,
             dt=dt,
@@ -1035,12 +1016,6 @@ class LineFollowNode(LeanNode):
             loc=self.tapeloc.loc_state() if getattr(self, "tapeloc", None) is not None else None,
             trolley=rear[0],
             rear_clear=rear[1],
-            rear_field_ok=rf_ok,
-            rear_field_why=rf_why,
-            rear_field=None if self._rf is None else int(self._rf.field),
-            rear_field_busy=() if self._rf is None else tuple(
-                f for f, busy in ((self._rf.STRAIGHT, self._rf.straight_occupied),
-                                  (self._rf.TURNING, self._rf.turning_occupied)) if busy),
             loc_ready=bool(getattr(self, "tapeloc", None) is not None and self.tapeloc.ready),
             # E5: the panel's emergency on a fresh, valid image; None = it cannot say (the torque
             # guess stands): also for a PanelState built before the field, and while the E-stop

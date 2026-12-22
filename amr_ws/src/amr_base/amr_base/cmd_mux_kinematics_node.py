@@ -32,7 +32,7 @@ import time
 from agv_core import config, kinematics
 from geometry_msgs.msg import Twist
 
-from amr_base import gating
+from amr_base import gating, rear_fields
 from amr_base.diff_drive import Geometry, clamp_wheels, inverse, profile_geometry, scurve, slew, slew_asym
 from amr_base.lean_node import LeanNode, run
 from amr_base.qos import LATCHED, RELIABLE_1, SENSOR_DATA
@@ -57,6 +57,7 @@ from amr_interfaces.msg import (
     WheelVelocities,
 )
 
+REAR_LEVEL = 3  # MuxState.warning_level: the rear lidar stops AUTO
 # /amr/line_state arrives on change and at 1 Hz: older than this, no U-turn exemption.
 LINE_STATE_FRESH_S = 2.5
 
@@ -164,6 +165,9 @@ class CmdMuxKinematics(LeanNode):
         self.declare_parameter("warning_accel_s", 1.0)  # each step up, seconds
         self.declare_parameter("warning_stop_m", WARNING_STOP_M_DEFAULT)  # a factor-0 warning stops in this
         self.declare_parameter("field_fresh_s", 0.5)
+        # The rear lidar's software fields stop AUTO like warning 2 (rear.field_check stop); base.launch
+        # sets it on the vehicle only.
+        self.declare_parameter("rear_stop", False)
 
         p = self.get_parameter
         self.geom = Geometry(p("wheel_radius_m").value, p("track_width_m").value)
@@ -271,6 +275,11 @@ class CmdMuxKinematics(LeanNode):
             self.get_logger().error(
                 "sick_safetyscanners2_interfaces missing: fields unknown, supervised AUTO stays zero"
             )
+        if bool(p("rear_stop").value):
+            from amr_interfaces.msg import RearField  # noqa: PLC0415 - only a vehicle with the rear lidar
+
+            self._rear_stop = gating.RearStop()
+            self.create_subscription(RearField, "/amr/rear/field", self._on_rear_field, RELIABLE_1)
         self._pub = self.create_publisher(WheelVelocities, "/cmd_wheel_vel", RELIABLE_1)
         self._pub_state = self.create_publisher(MuxState, "/amr/mux_state", RELIABLE_1)
         # Operator events: EDGES only (the tick runs at 50 Hz). One per source change and
@@ -435,6 +444,30 @@ class CmdMuxKinematics(LeanNode):
             self.get_logger().info(f"front scanner monitoring case: {self._case} -> {self._field.case}")
             self._case = self._field.case
 
+    # Class defaults: __new__ tests, and a vehicle without the check.
+    _rear_stop: gating.RearStop | None = None
+    _rear: gating.Rear | None = None
+    _rear_why = ""  # why the rear lidar stops AUTO now, "" = it does not
+    _rear_told = False
+
+    def _on_rear_field(self, m) -> None:
+        self._rear = gating.Rear(self._now(), bool(m.data_ok), bool(m.occupied), int(m.field),
+                                 rear_fields.busy(m), rear_fields.text(m))
+
+    def _rear_tick(self, sel: gating.Selection) -> None:
+        if self._rear_stop is None:
+            return
+        auto = sel.source in gating.AUTO_SOURCES
+        hand = self._panel is not None and self._panel.valid and not self._panel.auto
+        self._rear_why = self._rear_stop.tick(self._now(), self._rear, auto, hand)
+        told = auto and bool(self._rear_why)
+        if told and not self._rear_told:
+            self._event(Event.WARN, "REAR_DATA_LOST" if self._rear_stop.lost else "REAR_FIELD_STOP",
+                        f"auto stopping within {self.fp.warning_stop_m:g} m: {self._rear_why}")
+        elif self._rear_told and auto and not told:
+            self._event(Event.INFO, "REAR_FIELD_STOP", "rear field clear: auto speed ramping up")
+        self._rear_told = told
+
     def _tick(self) -> None:
         sel = gating.select(
             self._now(),
@@ -456,6 +489,10 @@ class CmdMuxKinematics(LeanNode):
             sel, self._line_uturn, self._now(), LINE_STATE_FRESH_S, self.line_uturn_exempt_mps
         )
         sel, target = gating.field_limit(sel, self._view, self.gp, self.fp, slow_exempt=exempt)
+        self._rear_tick(sel)
+        front = target
+        if self._rear_why and sel.source in gating.AUTO_SOURCES:
+            target = 0.0
         if self._speed_ramp is None:
             self._speed_ramp = gating.SpeedRamp()
         if sel.source in gating.AUTO_SOURCES:
@@ -466,9 +503,9 @@ class CmdMuxKinematics(LeanNode):
         else:
             # Nothing autonomous is driving: no speed to ramp. Track the fields directly
             # so an AUTO start under a warning begins at the reduced factor.
-            self._speed_ramp.snap(gating.warning_target(self._view, self.fp))
+            self._speed_ramp.snap(0.0 if self._rear_why else gating.warning_target(self._view, self.fp))
             scale = 0.0 if sel.code.startswith("FIELD_") else 1.0
-        affected = target if sel.source != gating.NONE else 1.0
+        affected = front if sel.source != gating.NONE else 1.0  # the rear has its own events
         if affected != self._target:
             # Changes only, and only while an AUTO source is affected: a warning field
             # that reaches a wall flickers all day under MANUAL and is nobody's history.
@@ -606,8 +643,12 @@ class CmdMuxKinematics(LeanNode):
         m.code = self._last.code
         m.field_fresh = self._view.fresh
         m.protective_clear = self._view.protective_clear
-        m.warning_active = self._view.warning_active
-        m.warning_level = int(self._view.warning_level)
+        # Level 3: the rear lidar stops AUTO (and nothing in front already does).
+        rear = bool(self._rear_why) and not (self._view.warning_active and self._view.warning_scale == 0.0)
+        m.warning_active = self._view.warning_active or rear
+        m.warning_level = REAR_LEVEL if rear else int(self._view.warning_level)
+        if rear and self._last.source in gating.AUTO_SOURCES:
+            m.reason = self._rear_why
         m.speed_scale = float(self._scale)
         self._pub_state.publish(m)
 

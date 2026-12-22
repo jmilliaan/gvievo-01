@@ -249,7 +249,8 @@ def test_the_report_zip_has_them(tmp_path, monkeypatch):
 def test_the_rear_field_row_says_an_object_or_lost_data_and_lost_data_once():
     def rows(line="RUNNING", dh=None, **rear):
         s = _line(line)
-        s.update(rear_field={"occupied": True, "data_ok": True, "detail": "", **rear}, device_health=dh)
+        s.update(rear_field={"occupied": True, "data_ok": True, "detail": "", **rear}, device_health=dh,
+                 rear_check="warn")
         return [r["code"] for r in view.standing(s)]
 
     assert rows() == ["REAR_FIELD_OCCUPIED"]
@@ -260,3 +261,14 @@ def test_the_rear_field_row_says_an_object_or_lost_data_and_lost_data_once():
                                                          "mls_gyro", "dio")}
     got["rear_scanner"] = (health.Row("rear_scanner", health.LOST, "REAR_SCANNER_SILENT", "gone"), 100.0)
     assert rows(data_ok=False, dh=health_view.view(got, 100.5, fitted, 300.0)) == ["REAR_SCANNER_SILENT"]
+
+
+def test_a_rear_stop_is_said_while_the_mux_holds_auto_and_only_then():
+    def rows(source="line", level=3, data_ok=True):
+        s = _line("RUNNING")
+        s.update(rear_field={"occupied": True, "data_ok": data_ok, "detail": ""}, rear_check="stop",
+                 mux={"source": source, "warning_level": level, "reason": "why"})
+        return [(r["code"], r["detail"]) for r in view.standing(s)]
+
+    assert rows() == [("REAR_FIELD_STOP", "why")] and rows(data_ok=False) == [("REAR_DATA_LOST", "why")]
+    assert rows(source="manual") == [] and rows(level=0) == []

@@ -52,7 +52,7 @@ class TrolleyNode(LeanNode):
         self._pub = self.create_publisher(
             TrolleyState, scanner_config.REAR_TOPICS[vehicle_config.REAR_SOURCE], RELIABLE_1)
         self._pub_event = self.create_publisher(Event, "/amr/events", 50)
-        # The study fields (rear.field_check, 2026-12-22): only reported here. line_follow_node decides.
+        # The study fields (rear.field_check, 2026-12-22): only reported here. cmd_mux stops AUTO on them.
         self.fields = None
         if vehicle_config.REAR_FIELD_CHECK != "off":
             self.fields = rear_fields.RearFields(

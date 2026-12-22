@@ -35,7 +35,14 @@ def fields(straight=False):
     x = rf.RearFields(F, 4, 2)
     if straight:
         x.hitch.lo = x.hitch.hi = 0.0
+        x._odom_t = math.inf  # odometry is not what these tests are about
     return x
+
+
+def pick(x):
+    """The field for the angle range as it stands."""
+    x._odom_t = math.inf
+    x.tick(0.0)
 
 
 def test_the_file_is_the_study_and_the_lengths_are_plausible():
@@ -161,24 +168,36 @@ def test_straight_only_after_enough_travel_and_left_before_5_deg_in_a_curve():
     x = fields()
     h = x.hitch
     _, t = drive(h, [(0.45, 0.0, 15)])
-    x.tick(0.0)
+    pick(x)
     assert x.field == rf.TURNING, "6.8 m is not enough"
     phi, t = drive(h, [(0.45, 0.0, 15)], t=t)
-    x.tick(0.0)
+    pick(x)
     assert x.field == rf.STRAIGHT, h.max_deg()
     while x.field == rf.STRAIGHT:
         phi, t = drive(h, [(0.45, 0.3, 0.02)], phi, t=t)
-        x.tick(0.0)
+        pick(x)
         assert abs(math.degrees(phi)) < 5.0
     # 3..5 deg keeps the case it has
     h.lo = h.hi = math.radians(3.9)
-    x.tick(0.0)
+    pick(x)
     assert x.field == rf.TURNING
     h.lo = h.hi = math.radians(2.9)
-    x.tick(0.0)
+    pick(x)
     h.lo = h.hi = math.radians(3.9)
-    x.tick(0.0)
+    pick(x)
     assert x.field == rf.STRAIGHT
+
+
+def test_silent_odometry_forgets_the_angle_on_the_node_s_clock():
+    """AGV-1's review: the range was only dropped when the next sample arrived."""
+    x = fields()
+    x.odom(0.0, 0.0, 0.0, 0.0)
+    x.hitch.lo = x.hitch.hi = 0.0
+    x.tick(rf.ODOM_GAP_S - 0.01)
+    assert x.field == rf.STRAIGHT
+    x.odom(0.2, 0.0, 0.0, 0.0)  # the same stamp again: a frozen publisher is silence too
+    x.tick(rf.ODOM_GAP_S + 0.01)
+    assert x.field == rf.TURNING and x.hitch.max_deg() == pytest.approx(84.8)
 
 
 def test_a_long_stop_or_an_odometry_gap_forgets_the_angle():
@@ -197,10 +216,10 @@ def test_a_long_stop_or_an_odometry_gap_forgets_the_angle():
 def test_a_person_in_the_side_lobe_stays_seen_when_the_standstill_changes_the_field():
     """AGV-1's review: the turning field reads clear with the person still there."""
     x = fields()
-    x.hitch.odom(-0.06, 0.0, 0.0)
+    x.odom(-0.06, -0.06, 0.0, 0.0)
     x.hitch.lo = x.hitch.hi = 0.0
     for k in range(200):
-        x.hitch.odom(0.06 * k, 0.0, 0.0)
+        x.odom(0.06 * k, 0.06 * k, 0.0, 0.0)
         x.scan(0.06 * k, scan((-5, 5, 0.7)), A_MIN, A_INC, 0.1)
         x.tick(0.06 * k)
         if k == 100:
@@ -267,15 +286,3 @@ def test_no_trolley_wheel_in_its_field_over_the_whole_angle_range(kind):
 def test_a_wheel_can_rest_in_the_straight_field_past_its_limit():
     """Why a rear_field hold needs a way out (amr_line.job REAR_STUCK_S)."""
     assert any(wheels_occupy(k, p)[rf.STRAIGHT] for k in TYPES for p in (10.0, 20.0, 30.0))
-
-
-def test_silent_odometry_makes_the_angle_unknown_without_waiting_for_the_next_sample():
-    x = rf.RearFields(F, 4, 2)
-    x.odom(100.0, 0.0, 0.4, 0.0)
-    x.hitch.lo = x.hitch.hi = 0.0
-    x.odom(100.02, 0.02, 0.4, 0.0)
-    x.tick(100.1)
-    assert x.field == rf.STRAIGHT
-    x.odom(100.3, 0.02, 0.4, 0.0)  # the same stamp again proves nothing
-    x.tick(100.02 + rf.ODOM_GAP_S + 0.01)
-    assert x.field == rf.TURNING and x.hitch.max_deg() == pytest.approx(math.degrees(F.stop))

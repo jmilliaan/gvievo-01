@@ -213,9 +213,14 @@ def standing(state: dict[str, Any]) -> list[dict]:
     if line and line.get("code"):
         add(line["code"], line.get("message", ""))
 
-    rear_field = state.get("rear_field")
-    rear_running = bool(rear_field and line and line.get("state_name") == "RUNNING")
-    if rear_running and rear_field.get("data_ok") and rear_field.get("occupied"):
+    # The rear lidar's software fields (rear.field_check): stop = cmd_mux says so (level 3), else warn.
+    rear_field, mux = state.get("rear_field"), state.get("mux") or {}
+    rear_lost = not (rear_field and rear_field.get("data_ok"))
+    rear_warn = bool(rear_field and state.get("rear_check") == "warn"
+                     and line and line.get("state_name") == "RUNNING")
+    if mux.get("source") in ("line", "follow", "rotate") and mux.get("warning_level") == 3:
+        add("REAR_DATA_LOST" if rear_lost else "REAR_FIELD_STOP", mux.get("reason", ""))
+    elif rear_warn and not rear_lost and rear_field.get("occupied"):
         add("REAR_FIELD_OCCUPIED", "the rear lidar's field is occupied")
 
     # The scanner is the one failure nothing else reports: its driver is an optional
@@ -244,7 +249,7 @@ def standing(state: dict[str, Any]) -> list[dict]:
     for f in device_findings(state.get("device_health")):
         add(f.code, f.detail)
     # Lost rear data on a running trip, unless the rear scanner's health row says it already.
-    if rear_running and not rear_field.get("data_ok") and not any(
+    if rear_warn and rear_lost and not any(
             r["code"] == "REAR_SCANNER_SILENT" for r in out):
         add("REAR_SCANNER_SILENT", rear_field.get("detail", ""))
 
@@ -635,9 +640,6 @@ def trip_view(state: dict[str, Any], rows: list[dict], tile: dict, start_hold_s:
         return view("field", TILE_WARN, "ADA HALANGAN", f"Menuju {' + '.join(names)}" if names else "",
                     "Jauhkan orang atau barang dari jalur AGV.", note="AGV akan jalan sendiri.",
                     uturn="" if stopped else turn, caution=bool(turn) and not stopped)
-    if name == "HOLD" and cause == "rear_field":
-        return view("field", TILE_WARN, "ADA HALANGAN", title="Jauhkan orang atau barang dari samping dan belakang AGV.",
-                    note="AGV akan jalan sendiri.")
     if name == "HOLD" and cause == "traffic":
         return view("traffic", TILE_WARN, ["MENUNGGU", "AGV LAIN"], title="Jangan tekan apa pun.",
                     note="AGV akan jalan sendiri.")

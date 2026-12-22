@@ -373,10 +373,11 @@ rear.*  (manuals/station-call-plan.md section 11)
       stale_s             no scan this long = UNKNOWN. At most freshness.field_s
       max_invalid_ratio   more than this share of the zone's beams invalid = UNKNOWN
       laser_*             the rear scanner's pose in base_link (MEASURE at P8)
-      field_check         the study fields (profiles/rear, amr_base.rear_fields) in AUTO on the LINE
-                          layer: off, warn (alarm and trip log only) or stop (hold `rear_field`, goes on by
-                          itself after the horn once clear). A software check with no PL, never
-                          personnel protection. Optional, off when absent
+      field_check         the study fields (profiles/rear, amr_base.rear_fields): off, warn (alarm and
+                          trip log, LINE only) or stop: cmd_mux brings every AUTO source to zero like
+                          front warning 2 (gating.RearStop), also without rear data, and lets it go on by
+                          itself after 2 s of horn. A software check with no PL, never personnel protection. Owner,
+                          2026-12-22. Optional, off when absent
       field_min_beams, field_min_scans  neighbouring beams inside, for this many scans = occupied
       sensor_ip, host_ip, port  the rear driver's addresses (scanner_config.scanner_driver_params,
                           WP-P10). PLACEHOLDERS until the rear is fitted: the owner picks them

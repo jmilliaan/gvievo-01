@@ -23,7 +23,7 @@ could not be measured (NaN, or below the scanner's minimum) counts as inside the
 
 BOTH FIELDS ARE READ ON EVERY SCAN. The active one can change while the AGV stands (FORGET_S), and the turning
 field does not see a person in the straight field's side lobe: whoever stopped for a field must wait for
-that one (amr_line.job, AGV-1's review 2026-12-22).
+that one (gating.RearStop, AGV-1's review 2026-12-22).
 """
 
 from __future__ import annotations
@@ -140,6 +140,29 @@ class HitchBound:
         self.hi = max(min(hi, self.stop), -self.stop)
 
 
+def busy(m) -> tuple[int, ...]:
+    """The occupied fields of a RearField message, active or not."""
+    return tuple(f for f, on in ((STRAIGHT, m.straight_occupied), (TURNING, m.turning_occupied)) if on)
+
+
+def text(m) -> str:
+    """What a RearField message says, for the screen and the logs; "" = clear."""
+    if not m.data_ok:
+        return m.detail
+    if not m.occupied:
+        return ""
+    where = "" if math.isnan(m.nearest_m) else f" at {m.nearest_m:.2f} m, {side(m.bearing_deg)}"
+    return f"rear {FIELD_NAMES.get(m.field, m.field)} field occupied{where}"
+
+
+def side(bearing_deg: float) -> str:
+    """An AGV-frame bearing (90 left, +/-180 back, -90 right) in words."""
+    if abs(bearing_deg) > 150.0:
+        return "behind"
+    word = "left" if bearing_deg > 0.0 else "right"
+    return f"behind {word}" if abs(bearing_deg) > 110.0 else word
+
+
 class _Verdict:
     """One field's reading: the widest run inside, its nearest beam, debounced over scans."""
 
@@ -175,10 +198,17 @@ class RearFields:
         self.hitch = HitchBound(fields.stop, fields.pivot, fields.length)
         self.field = TURNING
         self._t: float | None = None  # the last usable scan
-        self._odom_at: float | None = None  # when the last new odometry sample arrived, on the node's clock
+        self._odom_t: float | None = None  # when odometry last moved on
+        self._odom_stamp: float | None = None
         self._content, self._content_t = None, 0.0
         self._geom, self._maps = None, {}
         self._lost("no scan yet")
+
+    def odom(self, now: float, t: float, v: float, w: float) -> None:
+        """One odometry sample, received at `now`. A repeated stamp is no news."""
+        if t != self._odom_stamp:
+            self._odom_stamp, self._odom_t = t, now
+        self.hitch.odom(t, v, w)
 
     def _lost(self, why: str) -> None:
         """No usable data. The verdicts start over: min_scans good scans before either says anything."""
@@ -204,12 +234,6 @@ class RearFields:
                 break
             self._maps[name] = (idx, radii, deg)
         return self._maps
-
-    def odom(self, now: float, t: float, v: float, w: float) -> None:
-        """One odometry sample: `now` the node's clock, t the sample's own stamp. A repeated stamp is no news."""
-        if t != self.hitch._t:
-            self._odom_at = now
-        self.hitch.odom(t, v, w)
 
     def _select(self) -> None:
         worst = self.hitch.max_deg()
@@ -242,9 +266,8 @@ class RearFields:
 
     def tick(self, now: float) -> tuple[bool, bool, str]:
         """(the active field is occupied, data_ok, why not ok). Without data: occupied."""
-        # HitchBound sees a gap only when the next sample comes; while none comes the AGV may be turning.
-        if self._odom_at is not None and now - self._odom_at > ODOM_GAP_S:
-            self.hitch.forget()
+        if self._odom_t is None or now - self._odom_t > ODOM_GAP_S:
+            self.hitch.forget()  # silent odometry proves nothing about the angle (AGV-1's review)
         self._select()
         if not self._bad and (self._t is None or now - self._t > STALE_S):
             self._lost("the rear scan is stale")
