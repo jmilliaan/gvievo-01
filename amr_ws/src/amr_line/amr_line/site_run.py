@@ -28,7 +28,8 @@ WHO decides: not marker strips, but the distance S along the trip's route
                is back at the cruise by every stop, U-turn and junction fork ahead (but a junction
                its circuit item marks keep_speed, 2026-11-24: passed at the zone's speed, the order
                and its ForkWatch as ever), and at a zone's end at the speed of what follows it (the
-               cruise, or NORMAL+ after HIGH) (F6)
+               cruise, or NORMAL+ after HIGH) (F6). BELOW the cruise only around a junction its circuit
+               item gives a slow_mps (2026-12-22, J-SPLIT), under the same envelope
     wrong      the locator's wrong-branch latch: FAULT
 
 AMCL corrects S and has no veto (tape_locator): doubt widens an order's window and is logged at a
@@ -47,6 +48,10 @@ from amr_line.tape_run import INFO, WARN, TapeRun
 
 # The envelope is back at the cruise this far before each point it protects.
 ENVELOPE_MARGIN_M = 0.3
+# A junction its circuit item gives a slow_mps is met at that speed from this far before its fork to
+# this far past its node: the kink pivot there, and its correction pivot, come within it (J-SPLIT).
+SLOW_LEAD_M = 1.0
+SLOW_PAST_M = 1.0
 # A stop or U-turn reached below CREEP_FRACTION of the cruise - from rest after a hold or a
 # resume - creeps at CREEP_MPS to within CREEP_STOP_M and stops measured over that: a measured
 # stop solved at (near) 0 m/s, with the ramp still accelerating, runs on past the point
@@ -217,6 +222,12 @@ class SiteRun(TapeRun):
             # A RELEASE zone's edge: the cruise there, so a gate stop is a measured one (13.6).
             + [(z["S_in"] - trip_route.GATE_MARGIN_M, self.cruise) for z in self.rz]
             + [(b, self._after_zone(b)) for _a, b, _z, _k in route.zones])
+        # (S_a, S_b, r/min): below the cruise around a junction (agv_core.mission slow_mps).
+        slow = (site["CIRCUITS"].get(route.circuit) or {}).get("slow", {})
+        self._slow_spans = [(n["S_fork"] - SLOW_LEAD_M, n["S"] + SLOW_PAST_M,
+                             slow[f"{n['id']}:{n['order']}"] * vehicle.RPM_PER_MPS)
+                            for n in route.nodes
+                            if n["kind"] == "junction" and f"{n['id']}:{n['order']}" in slow]
         self.events.append((INFO, f"trip {trip.describe()}: {len(route.stops) - 1} stops, "
                                   f"{sum(1 for e in route.events if e['kind'] == 'order')} orders"
                                   + (f"; {'; '.join(route.notes)}" if route.notes else "")))
@@ -931,10 +942,25 @@ class SiteRun(TapeRun):
                 # Every point further on is at least the cruise, further away: none can bind.
                 if math.sqrt(v_c * v_c + 2.0 * a * d) * vehicle.RPM_PER_MPS >= top:
                     break
+        ceiling = min(ceiling, self._slow_ceiling(S))
         if self._creeping is not None:
             ceiling = min(ceiling, self.creep)
         self._ceiling = ceiling
         self._high = ceiling > cruise + 1.0
+
+    def _slow_ceiling(self, S):
+        """r/min: the slow_mps of a junction being passed, the braking curve down to one ahead, or inf.
+        At any sigma: a doubted position only moves where it slows, by that doubt."""
+        top = math.inf
+        if S is None:
+            return top
+        a = self.a_rpm_s * vehicle.MPS_PER_RPM
+        for S_a, S_b, rpm in self._slow_spans:
+            if S < S_b:
+                d = max(0.0, S_a - S - ENVELOPE_MARGIN_M)
+                v = rpm * vehicle.MPS_PER_RPM
+                top = min(top, math.sqrt(v * v + 2.0 * a * d) * vehicle.RPM_PER_MPS)
+        return top
 
     # -- display ---------------------------------------------------------------------------
     def serving(self):

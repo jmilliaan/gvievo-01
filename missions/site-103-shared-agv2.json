@@ -5,7 +5,7 @@
  "attach": "ATT",
  "trip_calls": 1,
  "stop_distance_m": 0.5,
- "cruise_mps": 0.48,
+ "cruise_mps": 0.45,
  "junctions": {
   "J-BMERGE": {
    "shape": "Y",
@@ -171,7 +171,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "left"
+    "order": "left",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N"
@@ -258,7 +259,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "left"
+    "order": "left",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N"
@@ -329,7 +331,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "left"
+    "order": "left",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N"
@@ -408,7 +411,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "left"
+    "order": "left",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N"

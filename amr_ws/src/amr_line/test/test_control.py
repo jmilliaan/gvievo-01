@@ -365,6 +365,28 @@ def test_grace_is_a_distance_not_a_time():
     check("coasts for LESS TIME when moving faster", t_fast < t_slow * 0.75,
           f"{t_slow:.2f} s at 800 vs {t_fast:.2f} s at 2000")
 
+    # The budget is the wheels' own travel (2026-12-22, X3 on AGV-2): in a turn they run below the
+    # commanded base speed, and the commanded distance called good tape lost.
+    def gap_ticks(real_share, n=200):
+        """Coasting ticks at 0.48 m/s commanded, the wheels moving real_share of it (None: no counts)."""
+        f = autopilot.LineFollower()
+        v = 0.48 / kinematics.rpm_to_mps(1.0)
+        for _ in range(600):
+            f.update(sensor(0.0), 0.0, 0.02, True, cruise_rpm=v)
+        travel = None if real_share is None else real_share * 0.48 * 0.02
+        for k in range(n):
+            _, _, d = f.update(NO_TRACK, 0.0, 0.02, True, cruise_rpm=v, travel_m=travel)
+            if d["state"] != "coast":
+                return k
+        return n
+
+    full, real, none, stuck = gap_ticks(1.0), gap_ticks(0.67), gap_ticks(None), gap_ticks(0.0)
+    check("without counts the budget is the commanded travel, as before", none == full == 7,
+          f"{none} / {full} ticks")
+    check("wheels slower than commanded get the whole distance", real == 11, f"{real} ticks")
+    check("counts standing still never stretch a blind run past twice the budget",
+          stuck * 0.48 * 0.02 <= 2 * config.LINE_LOSS_GRACE_M, f"{stuck} ticks")
+
     # Standstill backstop: no distance accrues, so only the time ceiling can
     # end it. Drive the follower with the ramp pinned at zero.
     f = autopilot.LineFollower()

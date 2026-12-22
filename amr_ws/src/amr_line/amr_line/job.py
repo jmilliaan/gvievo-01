@@ -1790,7 +1790,8 @@ class FollowJob:
                 v = (self.diag or {}).get("v_base", 0.0)
                 req["decel_rpm_s"] = approach_rate(v, creep, req["decel_m"]) or 0.0
             left, right, diag = self.f.update(i.sensor, i.sensor_age_s, i.dt, approach, choice, False,
-                                              cruise_rpm=creep, urgent_rate=req["decel_rpm_s"] or None)
+                                              cruise_rpm=creep, urgent_rate=req["decel_rpm_s"] or None,
+                                              travel_m=self.step_m)
             self.diag = diag
             v_now, _ = kinematics.wheels_to_body(left, right)
             self.followed_m += abs(v_now) * i.dt
@@ -2017,7 +2018,8 @@ class FollowJob:
             urgent_rate = SHED_FRACTION * float(vehicle.RAMP["auto"]["decel"])
         left, right, diag = self.f.update(i.sensor, i.sensor_age_s, i.dt, not stopping, choice, high,
                                           cruise_rpm=cruise_rpm, change_rate=t.change_rate(),
-                                          urgent_rate=urgent_rate, rolling=self.corner.active)
+                                          urgent_rate=urgent_rate, rolling=self.corner.active,
+                                          travel_m=self.step_m)
         self.diag = diag
         t.speed.settled(diag["v_base"])
         left, right = self._corner_shape(i, diag, left, right, stopping)
