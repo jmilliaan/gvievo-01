@@ -349,3 +349,69 @@ def test_relocate_disagreeing_with_amcl_is_refused(off, lateral, turn, needle):
 def test_relocate_refuses_another_route():
     rt, route = _runtime(ready=False)
     assert not rt.relocate(route.stop("ATT")["S"], "ATT", "other")[0]
+
+
+# -- a gap in the encoder counts at the move to MANUAL (2026-12-15..21: six trips lost to it) -------
+def gap(w, ticks):
+    """The drives power up or down: no valid feedback, so no counts and not known to be still."""
+    for _ in range(ticks):
+        w.tick(panel_auto=False, counts=None, counts_per_rev=0.0, wheels_still=False)
+
+
+def test_a_short_gap_standing_still_keeps_the_position():
+    w = to_manual(trip_world())
+    gap(w, 15)                                      # 0.3 s
+    w.drive(0.2, panel_auto=False)
+    w.drive(0.2)
+    assert lj.NEEDS_POSITION not in w.job.reason, w.job.reason
+    start_runs(w)
+    assert w.job.trip is not None
+
+
+@pytest.mark.parametrize("ticks, metres", [(80, 0.0), (5, 0.3), (5, 0.8)])
+def test_a_long_gap_or_travel_inside_one_still_needs_i_am_at(ticks, metres):
+    """Travel inside a gap may never reach the locator (canopen.WheelPosition drops its baseline)."""
+    w = to_manual(trip_world())
+    gap(w, ticks)
+    w.move(metres)
+    w.tick(panel_auto=False)
+    w.drive(0.2)
+    assert lj.NEEDS_POSITION in w.job.reason, w.job.reason
+
+
+def test_small_travel_adds_up_over_the_gaps_of_a_spell():
+    w = to_manual(trip_world())
+    for _ in range(4):
+        gap(w, 5)
+        w.move(0.02)
+        w.drive(0.1, panel_auto=False)
+    w.drive(0.2)
+    assert lj.NEEDS_POSITION in w.job.reason, w.job.reason
+
+
+def test_a_gap_already_open_when_the_selector_moves_is_measured():
+    w = trip_world()
+    w.tick(counts=None, counts_per_rev=0.0, wheels_still=False)
+    gap(w, 1)
+    assert w.job._manual is not None and w.job._manual["gap"] is not None
+    w.move(0.4)
+    w.tick(panel_auto=False)
+    w.drive(0.2)
+    assert lj.NEEDS_POSITION in w.job.reason, w.job.reason
+
+
+def test_a_gap_over_the_limit_that_ends_standing_still_needs_i_am_at():
+    w = to_manual(trip_world())
+    gap(w, 5)
+    w.t += lj.COUNTS_GAP_S                          # the node stalled inside the gap
+    w.tick(panel_auto=False, wheels_still=True)
+    w.drive(0.2)
+    assert lj.NEEDS_POSITION in w.job.reason, w.job.reason
+
+
+def test_no_start_while_the_counts_are_missing():
+    w = to_manual(trip_world())
+    gap(w, 5)
+    for k in range(3):
+        w.tick(counts=None, counts_per_rev=0.0, wheels_still=False, start_edge=k == 1, start_edge_t=w.t)
+    assert w.job.state == lj.HOLD

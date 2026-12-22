@@ -158,6 +158,14 @@ _HOLD_TEXT = {"authority": "authority lost: {why}",
 # adds nothing.
 MANUAL_TRUST_M = 2.0
 MANUAL_TRUST_DEG = 30.0
+# The drives give no valid feedback for 0.2-0.4 s while they power up or down, which the selector's move
+# to MANUAL does by itself (2026-12-22: six trips lost their position to it with the AGV standing still).
+# 6064h keeps counting through it, so the counts before and after say whether the wheels stood still. Only
+# then is the position kept: odometry drops its baseline when the link re-arms, so travel inside a gap may
+# never reach the locator. The limits are for all the gaps of one spell together.
+COUNTS_GAP_S = 1.0
+COUNTS_GAP_MAX_M = 0.05
+COUNTS_GAP_MAX_DEG = 3.0
 # Holds that keep their own story through a MANUAL spell: their Start does something of its own
 # (a station departure, a zone gate, a pivot check) or the cause still stands (the E-stop). Any
 # other hold becomes `manual`.
@@ -367,6 +375,7 @@ class FollowJob:
         self._premove = None        # {"kind", "since", "back"} while ARMED
         self.diag = {}
         self._counts_ref = None     # encoder counts at the last tick, for wheel travel
+        self._counts_last = None    # (counts, t) of the last valid reading, kept through a gap
         self.step_m = None          # wheel travel this tick, None when counts are unavailable
         # Wheel travel with the line sensor silent, or on a marker run with the marker stream
         # down, the decel into the hold included (WP-A3). Survives a HOLD; a new run and a
@@ -996,7 +1005,7 @@ class FollowJob:
 
     @staticmethod
     def _new_spell():
-        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": ""}
+        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": "", "gap": None, "gap_m": 0.0, "gap_deg": 0.0}
 
     def _to_manual(self, why):
         """D3: the selector left AUTO during a trip. RUNNING holds `manual`; a hold keeps its story if
@@ -1011,6 +1020,8 @@ class FollowJob:
             self.hold_cause = "manual"
             self._hold_since = self._auto_since = None
         self._manual = self._new_spell()
+        if self._counts_ref is None:
+            self._manual["gap"] = self._counts_last     # the counts were already missing at this tick
         self.reason = f"held ({self.hold_cause}): MANUAL: jog as needed, then AUTO and Start"
         if self.tape is not None:
             self.tape.events.append(("warn", f"selector left AUTO during the trip: held ({self.hold_cause}); "
@@ -1023,8 +1034,7 @@ class FollowJob:
         m = self._manual
         moving = not i.wheels_still
         if self.step_m is None:
-            if moving and not m["unknown"]:
-                m["unknown"] = "no encoder counts while the AGV was moved"
+            self._manual_gap(i, m, moving)
             return
         m["travel"] += abs(self.step_m)
         if moving:
@@ -1033,6 +1043,30 @@ class FollowJob:
                     m["unknown"] = "no yaw rate while the AGV was moved"
             else:
                 m["yaw_deg"] += math.degrees(i.yaw_rate * i.dt)
+
+    def _manual_gap(self, i, m, moving):
+        """No wheel travel this tick: a gap in the counts, or the first reading after one."""
+        from amr_line import uturn  # noqa: PLC0415
+
+        lost = "no encoder counts while the AGV was moved"
+        if i.counts is None or not i.counts_per_rev:
+            if m["gap"] is None:
+                m["gap"] = self._counts_last
+            if not m["unknown"] and moving and (m["gap"] is None or i.now - m["gap"][1] > COUNTS_GAP_S):
+                m["unknown"] = lost
+            return
+        gap, m["gap"] = m["gap"], None
+        if m["unknown"]:
+            return
+        if gap is None:
+            if moving:
+                m["unknown"] = lost
+            return
+        m["gap_m"] += uturn.unsigned_travel_m(i.counts, gap[0], i.counts_per_rev)
+        m["gap_deg"] += abs(uturn.pivot_deg(gap[0], i.counts, i.counts_per_rev, "ccw"))
+        if (i.now - gap[1] > COUNTS_GAP_S or m["gap_m"] > COUNTS_GAP_MAX_M
+                or m["gap_deg"] > COUNTS_GAP_MAX_DEG):
+            m["unknown"] = lost             # moved unseen, or the counts jumped (a drive restarted)
 
     def _manual_why(self):
         """Why the position after the spell cannot be trusted, or ""."""
@@ -1067,6 +1101,8 @@ class FollowJob:
             return 0.0, 0.0
         p = self._prerequisite(i, torque=False) or (
             "" if self._tape_seen(i) else "the tape is not under the sensor")
+        if not p and self._manual is not None and self._manual["gap"] is not None:
+            p = "no encoder counts yet"
         if i.start_edge and not p:
             m, self._manual = self._manual, None
             self._moved_by_hand = True
@@ -1667,6 +1703,8 @@ class FollowJob:
 
         counts, ref = i.counts, self._counts_ref
         self._counts_ref = tuple(counts) if counts is not None else None
+        if counts is not None and i.counts_per_rev:
+            self._counts_last = (tuple(counts), i.now)
         if counts is None or ref is None or not i.counts_per_rev:
             return None
         return uturn.unsigned_travel_m(counts, ref, i.counts_per_rev)
