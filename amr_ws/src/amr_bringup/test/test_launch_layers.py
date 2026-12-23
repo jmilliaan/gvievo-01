@@ -278,6 +278,25 @@ def test_rear_monitor_runs_the_driver_and_stays_out_of_the_trip_logic(monkeypatc
     assert "trolley_node" not in c["exes"] and "rear_scanner.launch.py" not in c["includes"]
 
 
+def test_the_high_speed_front_fields_follow_the_profile_and_need_a_scan(monkeypatch):
+    from agv_core import config
+
+    def mode(real):
+        for p in compose("base.launch.py", real=real)["params"]["cmd_mux_kinematics_node"]:
+            for k, v in p.items() if isinstance(p, dict) else ():
+                if _text(k, None) == "front_fast":
+                    return _param_dict({k: v})["front_fast"]
+        return None
+
+    monkeypatch.delenv("AMR_SIM_FIELDS", raising=False)
+    monkeypatch.setattr(config, "LIDAR_FAST_FIELD_CHECK", "stop")
+    assert mode("false") == "off"
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(domains.VEHICLE))
+    assert mode("true") == "stop"
+    monkeypatch.setattr(config, "LIDAR_FAST_FIELD_CHECK", "off")
+    assert mode("true") == "off"
+
+
 def test_the_sims_rear_lidar_is_opt_in_and_never_on_a_vehicle(monkeypatch):
     from agv_core import config
     monkeypatch.setattr(config, "REAR_FIELD_CHECK", "stop")

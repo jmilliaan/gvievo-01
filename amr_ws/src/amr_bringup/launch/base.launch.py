@@ -236,6 +236,9 @@ def _compose(context):
                     **scanner_fields.mux_params(scanner_fields.load()),
                     # The rear lidar stops AUTO like warning 2 (owner, 2026-12-22). In the sim only with AMR_SIM_REAR.
                     "rear_stop": bool(rear_scanner or rear_sim) and config.REAR_FIELD_CHECK == "stop",
+                    # The larger front warning fields at high speed (profile lidar.fast_*). In the sim only
+                    # with AMR_SIM_FIELDS, whose /scan the fields are then judged on.
+                    "front_fast": config.LIDAR_FAST_FIELD_CHECK if real or sim_fields() else "off",
                     "a_max": 0.3,
                     "alpha_max": 0.4,
                     "d_max": 0.5,

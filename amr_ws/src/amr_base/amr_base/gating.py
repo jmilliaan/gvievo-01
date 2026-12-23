@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Mirrors amr_interfaces/msg/MuxState.msg. APPEND ONLY; every value needs a NAMES
 # entry (test_gating.test_names_cover_the_enum pins that).
@@ -512,6 +512,17 @@ def field_view(now: float, field: Field | None, fp: FieldParams) -> FieldView:
             level, scale = n, k
     clear = bool(st[fp.protective_index]) != fp.protective_active_level
     return FieldView(True, clear, level > 0, level, scale, invalid)
+
+
+def stricter_warning(view: FieldView, level: int, fp: FieldParams) -> FieldView:
+    """The view with a second reading's warning level (front_fields, high speed) where that is stricter.
+    It never loosens anything, and leaves fresh and protective_clear alone."""
+    if not 1 <= level <= len(fp.warning_scales):
+        return view
+    scale = min(1.0, max(0.0, fp.warning_scales[level - 1]))
+    if view.warning_active and view.warning_scale <= scale:
+        return view
+    return replace(view, warning_active=True, warning_level=level, warning_scale=scale)
 
 
 def warning_target(view: FieldView, fp: FieldParams, slow_exempt: bool = False) -> float:

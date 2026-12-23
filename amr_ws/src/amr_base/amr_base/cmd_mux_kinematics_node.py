@@ -32,7 +32,7 @@ import time
 from agv_core import config, kinematics
 from geometry_msgs.msg import Twist
 
-from amr_base import gating, rear_fields
+from amr_base import front_fields, gating, rear_fields
 from amr_base.diff_drive import Geometry, clamp_wheels, inverse, profile_geometry, scurve, slew, slew_asym
 from amr_base.lean_node import LeanNode, run
 from amr_base.qos import LATCHED, RELIABLE_1, SENSOR_DATA
@@ -168,6 +168,8 @@ class CmdMuxKinematics(LeanNode):
         # The rear lidar's software fields stop AUTO like warning 2 (rear.field_check stop); base.launch
         # sets it on the vehicle only.
         self.declare_parameter("rear_stop", False)
+        # The larger warning fields at high speed (front_fields; profile lidar.fast_*): off | warn | stop
+        self.declare_parameter("front_fast", "off")
 
         p = self.get_parameter
         self.geom = Geometry(p("wheel_radius_m").value, p("track_width_m").value)
@@ -280,6 +282,16 @@ class CmdMuxKinematics(LeanNode):
 
             self._rear_stop = gating.RearStop()
             self.create_subscription(RearField, "/amr/rear/field", self._on_rear_field, RELIABLE_1)
+        self._fast_mode = str(p("front_fast").value)
+        if self._fast_mode in ("warn", "stop"):
+            from sensor_msgs.msg import LaserScan  # noqa: PLC0415 - only a vehicle with the check
+
+            self._fast = front_fields.FrontFields(
+                config.LIDAR_FAST_MPS,
+                (config.LIDAR_FAST_WARNING_1_LENGTH_M, config.LIDAR_FAST_WARNING_1_WIDTH_M),
+                (config.LIDAR_FAST_WARNING_2_LENGTH_M, config.LIDAR_FAST_WARNING_2_WIDTH_M),
+                config.LIDAR_FAST_MIN_BEAMS, config.LIDAR_FAST_MIN_SCANS)
+            self.create_subscription(LaserScan, "/scan", self._on_scan, SENSOR_DATA)
         self._pub = self.create_publisher(WheelVelocities, "/cmd_wheel_vel", RELIABLE_1)
         self._pub_state = self.create_publisher(MuxState, "/amr/mux_state", RELIABLE_1)
         # Operator events: EDGES only (the tick runs at 50 Hz). One per source change and
@@ -468,6 +480,31 @@ class CmdMuxKinematics(LeanNode):
             self._event(Event.INFO, "REAR_FIELD_STOP", "rear field clear: auto speed ramping up")
         self._rear_told = told
 
+    # Class defaults: __new__ tests, and a vehicle without the check.
+    _fast: front_fields.FrontFields | None = None
+    _fast_mode = "off"
+    _fast_why = ""  # what the high-speed fields saw, while they are the stricter reading
+    _fast_told = 0
+
+    def _on_scan(self, m) -> None:
+        self._fast.scan(self._now(), m.ranges, m.angle_min, m.angle_increment, m.range_min)
+
+    def _fast_tick(self, sel: gating.Selection) -> None:
+        """At high speed: the larger warning fields, where they are stricter than the scanner's own."""
+        self._fast_why = ""
+        if self._fast is None:
+            return
+        # The request BEFORE the warning factor (front_fields says why).
+        level, why = self._fast.tick(self._now(), sel.v if sel.source in gating.AUTO_SOURCES else 0.0, self._v)
+        view = gating.stricter_warning(self._view, level, self.fp)
+        if view is self._view:
+            level = 0
+        elif self._fast_mode == "stop":
+            self._view, self._fast_why = view, why
+        if self._fast_mode == "warn" and level != self._fast_told and level:
+            self._event(Event.INFO, "FIELD_FAST_TRIAL", f"trial, not acted on: {why}")
+        self._fast_told = level
+
     def _tick(self) -> None:
         sel = gating.select(
             self._now(),
@@ -488,6 +525,7 @@ class CmdMuxKinematics(LeanNode):
         exempt = gating.line_uturn_exempt(
             sel, self._line_uturn, self._now(), LINE_STATE_FRESH_S, self.line_uturn_exempt_mps
         )
+        self._fast_tick(sel)
         sel, target = gating.field_limit(sel, self._view, self.gp, self.fp, slow_exempt=exempt)
         self._rear_tick(sel)
         front = target
@@ -521,6 +559,8 @@ class CmdMuxKinematics(LeanNode):
             )
             if self._view.invalid and down:
                 text = "warning path not valid, read as occupied: " + text  # WP-E2
+            if self._fast_why and down:
+                text += f" ({self._fast_why})"
             self._event(Event.INFO, "FIELD_WARNING", text)
         self._scale = scale
         name = gating.NAMES.get(sel.source, str(sel.source))  # never KeyError in the 50 Hz tick

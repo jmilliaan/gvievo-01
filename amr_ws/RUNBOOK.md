@@ -552,6 +552,21 @@ outputs are not wired to the FX3.
 - **After a trip:** `python3 tools/trip_report.py` shows how long and how often the fields were occupied.
 - **Look at it live:** `ros2 topic echo /amr/rear/field`. `validate.sh` warns when the lidar does not answer.
 
+## Larger front warning fields at high speed (`lidar.fast_*`)
+
+The front nanoScan3's own three fields work at every speed as before. At high speed `cmd_mux` also checks the scan against a
+larger warning 1 and 2; the stricter one wins. **No performance level: software on Ethernet data.** The protective field and
+the scanner's settings are not touched.
+
+- **AGV-2** (length ahead of the scanner x full width): warning 1 1.70 x 1.10 m, warning 2 1.14 x 1.00 m. Its scanner's own are
+  1.20 x 0.90 m and 0.64 x 0.80 m. AGV-1 has its own sizes: never copy one to the other.
+- **On** when the trip asks for 0.55 m/s or more, **off** at 0.52 m/s or less (asked for and driven). What the trip asks for
+  counts, not the speed after a warning: otherwise the AGV would speed up at the object again.
+- **No usable scan at high speed stops AUTO** like warning 2. It goes on by itself when the scan is back.
+- **It slows or stops beside a wall or machine:** the fields are 0.10 m wider on each side than the scanner's. Events
+  `FIELD_WARNING` with "high-speed" in the text say where and how far.
+- **Settings:** profile `lidar.fast_field_check` `off`, `warn` (event `FIELD_FAST_TRIAL` only) or `stop`; then restart.
+
 ## 4. Fault recovery
 
 Every code below is a row in `agv_core/alarms.py`; the operator sees the title and
@@ -639,7 +654,8 @@ engineer's note. Generated from `agv_core/alarms.py`.
 | `DIO_LINK_OK` | info | The control panel link is up | Nothing to do. | panel_node: DIO scans are current again; the panel re-baselines (no edge from a held button) before the image is valid. |
 | `DIO_SCAN_RETRIED` | info | The I/O island link is flaky | Nothing to do now. If it keeps showing, have the I/O island cable checked. | DeviceHealth dio DEGRADED: a scan failed and the immediate retry on a new socket saved it, or the link dropped, within the last 10 minutes (dio retries_10min / drops_10min). No stop came of it; a rising count is a connector going bad. |
 | `FIELD_BLOCKED` | info | Stopped: something is in the safety field | Clear the area. The vehicle starts again by itself. | Scanner OSSD -> FX3 -> STO. Executor/line hold cause 'field'; auto-resume after the hold window. |
-| `FIELD_WARNING` | info | Slowed or stopped: something is in a warning field | Clear the area ahead; auto speed returns by itself when the warning fields clear. | cmd_mux scales every AUTO source while a warning field is occupied: warning 1 (outer, 1.77 m ahead) x0.5, warning 2 (inner, 0.97 m) a deceleration stop within 0.40 m, the stricter winning; the slowdown and the recovery ramp over 1 s. Paths and factors: amr_bringup/config/scanner_fields.yaml. |
+| `FIELD_FAST_TRIAL` | info | Something was in a larger warning field at high speed | Nothing to do: the vehicle does not react to this. | lidar.fast_field_check warn (amr_base.front_fields): at high speed /scan showed something in the larger warning 1 or 2 that the scanner's own fields did not. With stop it slows or stops AUTO as FIELD_WARNING. |
+| `FIELD_WARNING` | info | Slowed or stopped: something is in a warning field | Clear the area ahead; auto speed returns by itself when the warning fields clear. | cmd_mux scales every AUTO source while a warning field is occupied: warning 1 (outer, 1.77 m ahead) x0.5, warning 2 (inner, 0.97 m) a deceleration stop within 0.40 m, the stricter winning; the slowdown and the recovery ramp over 1 s. Paths and factors: amr_bringup/config/scanner_fields.yaml. At high speed also the larger fields of the profile's lidar.fast_* keys, checked on /scan; the text says so. |
 | `HOME_TROLLEYS_CONFIRMED` | info | Trolleys off at HOME confirmed | The next station call may now leave HOME. | A physical START at HOME after a trip's arrival or a service start, with station calling on and no rear lidar (station.no_trolley_run): it clears NOT_READY TROLLEY_NOT_CONFIRMED and restarts SETTLING. It never moves the vehicle (manuals/home-start-confirm-plan.md). |
 | `INHIBITED` | info | Motion is held by the supervisor | Wait for the mode change to finish. | Lease allowed = 0: a transaction, a save, STARTING, FAULT or STOPPING. |
 | `LINE_LOC` | info | Tape localization event | Nothing to do in shadow mode; a LOST or unexpected-fork entry is worth a look on the Teach page. | amr_line.tape_runtime (tracked plan 3, P1 shadow): where the locator would have stopped, ordered a junction or approached the U-turn, and whether its uncertainty allowed it; LOST and re-acquired; teach passes and stations. Nothing here changes motion yet. |

@@ -353,7 +353,12 @@ def _rows() -> tuple[Alarm, ...]:
           "Clear the area ahead; auto speed returns by itself when the warning fields clear.",
           "cmd_mux scales every AUTO source while a warning field is occupied: warning 1 "
           "(outer, 1.77 m ahead) x0.5, warning 2 (inner, 0.97 m) a deceleration stop within 0.40 m, the stricter winning; the "
-          "slowdown and the recovery ramp over 1 s. Paths and factors: amr_bringup/config/scanner_fields.yaml."),
+          "slowdown and the recovery ramp over 1 s. Paths and factors: amr_bringup/config/scanner_fields.yaml. "
+          "At high speed also the larger fields of the profile's lidar.fast_* keys, checked on /scan; the text says so."),
+        a("FIELD_FAST_TRIAL", INFO, "auto", "Something was in a larger warning field at high speed",
+          "Nothing to do: the vehicle does not react to this.",
+          "lidar.fast_field_check warn (amr_base.front_fields): at high speed /scan showed something in the larger "
+          "warning 1 or 2 that the scanner's own fields did not. With stop it slows or stops AUTO as FIELD_WARNING."),
         a("MARKERS_LOST", WARN, "start_button", "Stopped: the line sensor's markers are not reporting",
           "Check where the vehicle is (the home marker may have been passed), then press Start.",
           "Line layer hold cause 'markers': a marker run (mission marker_run) lost the MLS "

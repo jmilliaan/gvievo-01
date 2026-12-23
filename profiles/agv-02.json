@@ -137,7 +137,15 @@
       13
     ],
     "zone_active_low": false,
-    "zones_validated": false
+    "zones_validated": false,
+    "fast_field_check": "stop",
+    "fast_mps": 0.55,
+    "fast_warning_1_length_m": 1.7,
+    "fast_warning_1_width_m": 1.1,
+    "fast_warning_2_length_m": 1.14,
+    "fast_warning_2_width_m": 1.0,
+    "fast_min_beams": 4,
+    "fast_min_scans": 2
   },
   "panel": {
     "enabled": true,

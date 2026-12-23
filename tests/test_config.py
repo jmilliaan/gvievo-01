@@ -416,6 +416,19 @@ def test_config_profile():
             lambda d: d["rear"].update(sensor_ip=d["lidar"]["sensor_ip"]), "rear.sensor_ip")
     refuses("a front sensor_ip that is not a dotted IPv4 address is refused",
             lambda d: d["lidar"].update(sensor_ip="192.168.3"), "lidar.sensor_ip")
+    # The larger front warning fields at high speed (owner, 2026-12-23).
+    fast = dict(fast_field_check="stop", fast_mps=0.55, fast_warning_1_length_m=1.7, fast_warning_1_width_m=1.1,
+                fast_warning_2_length_m=1.14, fast_warning_2_width_m=1.0)
+    refuses("an unknown lidar.fast_field_check is refused",
+            lambda d: d["lidar"].update(fast, fast_field_check="on"), "lidar.fast_field_check")
+    refuses("a high-speed check without sizes is refused",
+            lambda d: d["lidar"].update(fast_field_check="warn"), "lidar.fast_warning_2_length_m")
+    refuses("a high-speed warning 2 too short for its stop is refused",
+            lambda d: d["lidar"].update(fast, fast_warning_2_length_m=0.9), "lidar.fast_warning_2_length_m")
+    refuses("a high-speed warning 2 wider than warning 1 is refused",
+            lambda d: d["lidar"].update(fast, fast_warning_2_width_m=1.2), "lidar.fast_warning_2_width_m")
+    refuses("a high-speed limit of 0 is refused",
+            lambda d: d["lidar"].update(fast, fast_mps=0.0), "lidar.fast_mps")
     refuses("a missing rear.port is refused", lambda d: d["rear"].pop("port"), "missing key")
     # Supply/brownout (unified plan WP-P7, 2026-11-16).
     refuses("a supply trip at or above the supply warning is refused",

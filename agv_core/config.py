@@ -583,6 +583,18 @@ _SCHEMA = {
         "zone_active_low":       ("LIDAR_ZONE_ACTIVE_LOW", bool),
         "zones_validated":       ("LIDAR_ZONES_VALIDATED", bool),
         # "zone_bytes" is a list of ints; handled separately in _read_zone_bytes().
+        # Larger front warning fields at high speed, checked on /scan by cmd_mux (amr_base.front_fields,
+        # owner 2026-12-23): off, warn (event only) or stop (they act like the scanner's own). No PL, and
+        # the scanner's fields stay in force. Lengths are ahead of the scan origin, widths the full width.
+        # Optional, off when absent (_OPTIONAL_KEYS); each vehicle has its own sizes.
+        "fast_field_check":        ("LIDAR_FAST_FIELD_CHECK", str),
+        "fast_mps":                ("LIDAR_FAST_MPS", float),
+        "fast_warning_1_length_m": ("LIDAR_FAST_WARNING_1_LENGTH_M", float),
+        "fast_warning_1_width_m":  ("LIDAR_FAST_WARNING_1_WIDTH_M", float),
+        "fast_warning_2_length_m": ("LIDAR_FAST_WARNING_2_LENGTH_M", float),
+        "fast_warning_2_width_m":  ("LIDAR_FAST_WARNING_2_WIDTH_M", float),
+        "fast_min_beams":          ("LIDAR_FAST_MIN_BEAMS", int),
+        "fast_min_scans":          ("LIDAR_FAST_MIN_SCANS", int),
     },
     "panel": {
         "enabled":        ("PANEL_ENABLED", bool),
@@ -783,6 +795,10 @@ _OPTIONAL_KEYS = {"station": {"no_trolley_run": False, "zone_set_id": "SITE103-T
                  "imu": {"max_bias_deg_s": 0.3},
                  "mls": {"reset_at_start": False},
                  "tape_loc": {"site_groups": [], "home_fork_anchor": False},
+                 "lidar": {"fast_field_check": "off", "fast_mps": 0.55,
+                           "fast_warning_1_length_m": 0.0, "fast_warning_1_width_m": 0.0,
+                           "fast_warning_2_length_m": 0.0, "fast_warning_2_width_m": 0.0,
+                           "fast_min_beams": 4, "fast_min_scans": 2},
                  "rear": {"field_check": "off", "field_min_beams": 4, "field_min_scans": 2,
                           "field_fast_mps": 0.75}}
 _TOP_LEVEL_SCALARS = {"profile_name": ("PROFILE_NAME", str), "tracked": ("TRACKED", bool)}
@@ -1254,6 +1270,8 @@ def _validate(ns):
         check(_ipv4(g(f"LIDAR_{key.upper()}")),
               f"lidar.{key} must be a dotted IPv4 address, got {g(f'LIDAR_{key.upper()}')!r}")
 
+    _check_fast_fields(g, check)
+
     # -- panel ------------------------------------------------------------
     chans = {"di_reset": g("PANEL_DI_RESET"), "di_start": g("PANEL_DI_START"),
              "di_auto": g("PANEL_DI_AUTO"), "di_manual_arm": g("PANEL_DI_MANUAL_ARM"),
@@ -1479,6 +1497,23 @@ def _check_station(g, check):
     check(g("AUTO_START_DELAY_S") < g("STATION_ORDER_TORQUE_WAIT_S") <= g("PREMOVE_TIMEOUT_S"),
           f"station.order_torque_wait_s ({g('STATION_ORDER_TORQUE_WAIT_S')} s) must exceed "
           f"timing.auto_start_delay_s and be at most timing.premove_timeout_s")
+
+
+def _check_fast_fields(g, check):
+    """lidar.fast_*: the larger front warning fields at high speed (amr_base.front_fields)."""
+    mode = g("LIDAR_FAST_FIELD_CHECK")
+    check(mode in ("off", "warn", "stop"), f"lidar.fast_field_check must be off, warn or stop, got {mode!r}")
+    if mode == "off":
+        return
+    check(0.2 <= g("LIDAR_FAST_MPS") <= 1.0, "lidar.fast_mps must be in 0.2..1.0")
+    check(1 <= g("LIDAR_FAST_MIN_BEAMS") <= 8, "lidar.fast_min_beams must be in 1..8")
+    check(1 <= g("LIDAR_FAST_MIN_SCANS") <= 5, "lidar.fast_min_scans must be in 1..5")
+    # Protective field 0.38 m + the 0.40 m stop + 0.15 s of delay at 0.85 m/s = 0.91 m.
+    check(0.91 <= g("LIDAR_FAST_WARNING_2_LENGTH_M") < g("LIDAR_FAST_WARNING_1_LENGTH_M") <= 3.0,
+          "lidar.fast_warning_2_length_m must be at least 0.91 m (the stop must fit before the protective "
+          "field) and below fast_warning_1_length_m, at most 3 m")
+    check(0.5 <= g("LIDAR_FAST_WARNING_2_WIDTH_M") <= g("LIDAR_FAST_WARNING_1_WIDTH_M") <= 2.0,
+          "lidar.fast_warning_2_width_m must be at least 0.5 m and at most fast_warning_1_width_m, at most 2 m")
 
 
 def _check_rear(g, check):
