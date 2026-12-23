@@ -523,6 +523,10 @@ def test_config_profile():
             lambda d: d["autopilot"].update(auto_plus_ratio=1.0), "auto_plus_ratio")
     refuses("NORMAL+ at or above HIGH is refused",
             lambda d: d["autopilot"].update(auto_high_ratio=1.7, auto_plus_ratio=1.7), "auto_plus_ratio")
+    refuses("a slow area above NORMAL is refused",
+            lambda d: d["autopilot"].update(slow_area_ratio=1.1), "slow_area_ratio")
+    refuses("a slow area too slow to track is refused",
+            lambda d: d["autopilot"].update(slow_area_ratio=0.2), "slow_area_ratio")
     refuses("a curve guard error limit beyond the sensor range is refused",
             lambda d: d["autopilot"].update(curve_guard_e_mm=150.0), "curve_guard_e_mm")
     refuses("a zero high ramp is refused",

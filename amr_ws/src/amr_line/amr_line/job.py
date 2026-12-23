@@ -165,7 +165,12 @@ _HOLD_TEXT = {"authority": "authority lost: {why}",
 # adds nothing.
 MANUAL_TRUST_M = 2.0
 MANUAL_TRUST_DEG = 30.0
-# More wheel travel or turn than this while the encoder counts were out: the last map position is old.
+# The drives give no valid feedback for 0.2-0.4 s while they power up or down, which the selector's move
+# to MANUAL does by itself (2026-12-22: six trips lost their position to it with the AGV standing still).
+# 6064h keeps counting through it, so the counts before and after say whether the wheels stood still. Only
+# then is the position kept: odometry drops its baseline when the link re-arms, so travel inside a gap may
+# never reach the locator. The limits are for all the gaps of one spell together.
+COUNTS_GAP_S = 1.0
 COUNTS_GAP_MAX_M = 0.05
 COUNTS_GAP_MAX_DEG = 3.0
 # Holds that keep their own story through a MANUAL spell: their Start does something of its own
@@ -387,7 +392,7 @@ class FollowJob:
         self._premove = None        # {"kind", "since", "back"} while ARMED
         self.diag = {}
         self._counts_ref = None     # encoder counts at the last tick, for wheel travel
-        self._counts_last = None    # the last counts there were, kept through a gap
+        self._counts_last = None    # (counts, t) of the last valid reading, kept through a gap
         self.step_m = None          # wheel travel this tick, None when counts are unavailable
         # Wheel travel with the line sensor silent, or on a marker run with the marker stream
         # down, the decel into the hold included (WP-A3). Survives a HOLD; a new run and a
@@ -1019,7 +1024,8 @@ class FollowJob:
     def _new_spell(self, S=None):
         """S: where the trip stood when the spell began, None when it did not know."""
         self._map_asked = None
-        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": "", "S": S, "gap": None}
+        return {"travel": 0.0, "yaw_deg": 0.0, "unknown": "", "gap": None, "gap_m": 0.0, "gap_deg": 0.0,
+                "S": S}
 
     def _to_manual(self, why):
         """D3: the selector left AUTO during a trip. RUNNING holds `manual`; a hold keeps its story if
@@ -1049,9 +1055,7 @@ class FollowJob:
         m = self._manual
         moving = not i.wheels_still
         if self.step_m is None:
-            if moving and not m["unknown"]:
-                m["unknown"] = "no encoder counts while the AGV was moved"
-            self._manual_gap(i, m)
+            self._manual_gap(i, m, moving)
             return
         m["travel"] += abs(self.step_m)
         if moving:
@@ -1061,20 +1065,33 @@ class FollowJob:
             else:
                 m["yaw_deg"] += math.degrees(i.yaw_rate * i.dt)
 
-    def _manual_gap(self, i, m):
-        """The counts are out, or back: travel in between was seen by neither the locator nor AMCL, so the
-        last map position is old."""
+    def _manual_gap(self, i, m, moving):
+        """No wheel travel this tick: a gap in the counts, or the first reading after one."""
         from amr_line import uturn  # noqa: PLC0415
 
+        lost = "no encoder counts while the AGV was moved"
         if i.counts is None or not i.counts_per_rev:
-            m["gap"] = m["gap"] or self._counts_last
+            if m["gap"] is None:
+                m["gap"] = self._counts_last
+            if not m["unknown"] and moving and (m["gap"] is None or i.now - m["gap"][1] > COUNTS_GAP_S):
+                m["unknown"] = lost
             return
         gap, m["gap"] = m["gap"], None
-        if gap is None or self.map_blind is None:
+        if gap is None:
+            if moving and not m["unknown"]:
+                m["unknown"] = lost
             return
-        if uturn.unsigned_travel_m(i.counts, gap, i.counts_per_rev) > COUNTS_GAP_MAX_M \
-                or abs(uturn.pivot_deg(gap, i.counts, i.counts_per_rev, "ccw")) > COUNTS_GAP_MAX_DEG:
-            self.map_blind()
+        step = uturn.unsigned_travel_m(i.counts, gap[0], i.counts_per_rev)
+        turn = abs(uturn.pivot_deg(gap[0], i.counts, i.counts_per_rev, "ccw"))
+        if self.map_blind is not None and (step > COUNTS_GAP_MAX_M or turn > COUNTS_GAP_MAX_DEG):
+            self.map_blind()                # neither the locator nor AMCL saw it: only a new pose counts
+        if m["unknown"]:
+            return
+        m["gap_m"] += step
+        m["gap_deg"] += turn
+        if (i.now - gap[1] > COUNTS_GAP_S or m["gap_m"] > COUNTS_GAP_MAX_M
+                or m["gap_deg"] > COUNTS_GAP_MAX_DEG):
+            m["unknown"] = lost             # moved unseen, or the counts jumped (a drive restarted)
 
     def _manual_why(self):
         """Why the position after the spell cannot be trusted, or ""."""
@@ -1102,8 +1119,8 @@ class FollowJob:
             by_map = self.map_fix is not None and self._manual is not None
             if by_map and i.panel_valid and i.panel_auto:
                 return self._map_tick(i, pre)
-            how = ("in MANUAL put the AGV back on the trip's tape, then AUTO: the map finds the place; or I am "
-                   "at on Run" if self.map_fix is not None else
+            how = ("in MANUAL put the AGV back on the trip's tape, then AUTO: the map finds the place; or I "
+                   "am at on Run" if self.map_fix is not None else
                    "in MANUAL put the AGV on the tape at a stop or junction of the trip, then I am at on Run")
             self.reason = (f"held ({cause}): {NEEDS_POSITION} ({self._need_pos}): {how}; or end the trip "
                            f"(hold Reset {end_combo.END_HOLD_S:g} s)")
@@ -1113,6 +1130,8 @@ class FollowJob:
             return 0.0, 0.0
         p = self._prerequisite(i, torque=False) or (
             "" if self._tape_seen(i) else "the tape is not under the sensor")
+        if not p and self._manual is not None and self._manual["gap"] is not None:
+            p = "no encoder counts yet"
         if i.start_edge and not p:
             m, self._manual = self._manual, None
             self._moved_by_hand = True
@@ -1150,7 +1169,7 @@ class FollowJob:
         p = self._prerequisite(i, torque=False) or ("" if self._tape_seen(i) else "the tape is not under the "
                                                     "sensor")
         if not p and (i.counts is None or not i.counts_per_rev or m["gap"] is not None):
-            p = "no encoder counts yet"         # the map position may be from before the gap
+            p = "no encoder counts yet"         # the pose may be from before the gap (57547ca)
         p = p or ("" if i.wheels_still else "the wheels move")
         press = i.start_edge and not p
         if pick.kind == "end":
@@ -1162,7 +1181,8 @@ class FollowJob:
         doubt = "" if fix.sure else fix.note
         if not doubt and (m["S"] is None or abs(pick.S - m["S"]) > m["travel"] + mp.PLAUSIBLE_M):
             doubt = ("the trip did not know its place before" if m["S"] is None else
-                     f"{abs(pick.S - m['S']):.1f} m from where it was held, moved {m['travel']:.1f} m by hand")
+                     f"{abs(pick.S - m['S']):.1f} m from where it was held, moved "
+                     f"{m['travel']:.1f} m by hand")
         asked = self._map_asked
         if asked is not None and (i.now - asked[0] > mp.CONFIRM_S or abs(asked[1] - pick.S) > mp.LATERAL_M):
             asked = self._map_asked = None
@@ -1180,7 +1200,7 @@ class FollowJob:
         if not ok:
             self.reason = f"held ({cause}): {NEEDS_POSITION}: {why}"
             return 0.0, 0.0
-        # The warning reads this until the next tick: the restarted locator, not the old one's latches.
+        # The warning reads this until the trip moves: the restarted locator, not the old one's latches.
         self.tape.locate(dict(i.loc or {}, started=True, route=self.tape.route.ident, S=pick.S, sigma=sigma,
                               lost="", amcl_out="", wrong_branch="", wrong_node=""), 0.0)
         self.relocated({"id": pick.text, "S": pick.S}, by="map position", note=doubt)
@@ -1807,7 +1827,7 @@ class FollowJob:
         counts, ref = i.counts, self._counts_ref
         self._counts_ref = tuple(counts) if counts is not None else None
         if counts is not None and i.counts_per_rev:
-            self._counts_last = tuple(counts)
+            self._counts_last = (tuple(counts), i.now)
         if counts is None or ref is None or not i.counts_per_rev:
             return None
         return uturn.unsigned_travel_m(counts, ref, i.counts_per_rev)

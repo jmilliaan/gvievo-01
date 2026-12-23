@@ -276,3 +276,17 @@ def test_a_trusted_run_still_releases_at_the_zone_end(tmp_path):
     w, z, _rid = _inside_out(tmp_path)
     assert w.until(lambda: w.zone("OUT")[1] == "", 60.0), (w.S, w.job.reason)
     assert w.S >= z["S_out"] - 0.05
+
+
+def test_a_wait_with_the_link_down_names_the_wifi_not_the_station(tmp_path):
+    """2026-12-18 and 12-21 (AGV-1): the Wi-Fi was gone and the screen said "no answer from the station"."""
+    w = world(tmp_path)
+    w.order(machine="M1")
+    assert w.until(lambda: hasattr(w.job.tape, "zone_why"), 5.0)
+    z = {"zone": "OUT", "rid": None}
+    w.drive(0.1)
+    assert "no answer from the station" in w.job.tape.zone_why(z)
+    w.link = False
+    w.drive(30.0)
+    assert not w.job.zones.link_up(w.t)
+    assert "no link to the station (Wi-Fi)" in w.job.tape.zone_why(z)

@@ -41,6 +41,7 @@ def by_hand(w, S, lose=True):
     if lose:
         w.still = False
         w.tick(panel_auto=False, counts=None)
+        w.t += lj.COUNTS_GAP_S                  # a shorter gap standing still keeps the position (57547ca)
     was, w.S = w.S, S
     w.bias = was - S                # the trip still believes the old place
     w.still = True
@@ -318,7 +319,7 @@ def test_a_short_gap_in_the_counts_is_fine_a_long_one_needs_a_new_pose():
     assert not rt.map_fix(r.ident).why
 
 
-# ---- a gap in the encoder counts and the map position together ---------------------------------
+# ---- a gap in the encoder counts (57547ca) and the map position together ---------------------------------
 
 def test_no_place_is_taken_while_the_counts_are_out():
     """The pose may be from before the gap; still wheels and a good pose are not enough."""

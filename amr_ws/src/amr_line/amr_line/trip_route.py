@@ -58,6 +58,7 @@ class TripRoute(tg.Route):
         super().__init__(circuit, segments, stops, nodes)
         self.uturn = uturn                          # {"id", "mode", "direction", "S", ...} or None
         self.zones = zones                          # [(S_a, S_b, id, kind)]: speed areas
+        self.slow = []                              # slow_ranges(): [(S_a, S_b, id)], bends included
         self.release_zones = []                     # release_zones(): RELEASE zones (contract v1.6 s13)
         self.events = events
         self.notes = notes
@@ -217,6 +218,24 @@ def area_ranges(segments, areas, step=AREA_STEP_M, min_len=AREA_MIN_M, kappa_max
     return sorted(out)
 
 
+def slow_ranges(segments, areas, step=AREA_STEP_M):
+    """[(S_a, S_b, id)] where the route runs inside a slow area {id: polygon}. Unlike a speed area it is
+    never cut by a curve or a minimum length: it only ever takes speed away."""
+    out = []
+    samples = _samples(segments, step) if areas else []
+    for aid, poly in sorted(areas.items()):
+        a = b = None
+        for S, x, y, _h in samples:
+            if inside(poly, x, y):
+                a, b = (S if a is None else a), S
+            elif a is not None:
+                out.append((a, b, aid))
+                a = None
+        if a is not None:
+            out.append((a, b, aid))
+    return sorted(out)
+
+
 def side_at(node, steers):
     """The side to arm before a junction node: its order at a diverge, the circuit's "steer" at a
     merge (mission site-4), "" for none (straight on, a crossing, an unsteered merge)."""
@@ -283,7 +302,7 @@ def _fits(seg, st):
     return leg.id == st.leg and lo - 1e-6 <= st.s <= hi + 1e-6
 
 
-def compile_trip(trip, mission, graph, junction_lead_m=1.0, areas=None, release=None):
+def compile_trip(trip, mission, graph, junction_lead_m=1.0, areas=None, release=None, slow=None):
     """A trip.Trip + its site mission + the active graph (+ the map revision's high-speed areas)
     -> TripRoute (RouteError when not drivable)."""
     circuit = mission["CIRCUITS"][trip.circuit]
@@ -382,6 +401,7 @@ def compile_trip(trip, mission, graph, junction_lead_m=1.0, areas=None, release=
     notes = []
     label = f"{trip.group}:{'+'.join(trip.machines)}"
     route = TripRoute(trip.circuit, segments, stops, nodes, turn, zones, events, notes, label)
+    route.slow = slow_ranges(segments, slow or {})
     # -- RELEASE zones (contract v1.6 section 13) ---------------------------------------------------
     if release:
         route.release_zones = release_zones(segments, stops, release, vehicle.STATION_ZONE_FRONT_M,

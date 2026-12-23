@@ -637,12 +637,16 @@ class LineFollowNode(LeanNode):
         now = time.monotonic()
         counts, _per_rev, still = self._wheel_inputs(now)
         why = ""
-        if not self.job.idle_for_position():
-            # It would wipe the locator of a held trip.
+        if counts is not None and not still:
+            why = "At home refused: the wheels are moving"
+        elif not self.job.idle_for_position() and self._at_home_ends_trip():
+            # 2026-12-16: a held trip, the selector at MANUAL, a person at the vehicle saying it is at
+            # HOME. The trip ends (TRIP_ABORTED, as End trip) and At home goes on. Ending only stops.
+            self._end_trip(f"At home{': ' + how if how else ''}")
+        if not why and not self.job.idle_for_position():
+            # It would wipe the locator of a running trip.
             why = f"At home refused: the job is {lj.STATE_NAMES[self.job.state]}" + (
                 ", with a trip" if self.job.trip is not None else "")
-        elif counts is not None and not still:
-            why = "At home refused: the wheels are moving"
         if why:
             why += f" ({how})" if how else ""
             self._event("LINE_LOC", why, Event.WARN)
@@ -656,6 +660,12 @@ class LineFollowNode(LeanNode):
         self._event("LINE_LOC", msg, Event.INFO if ok else Event.WARN)
         self._publish_state()
         return ok, msg
+
+    def _at_home_ends_trip(self) -> bool:
+        """At home may end the trip: one is under way and HOLD (not RUNNING, not in a Start's warning),
+        with the selector at MANUAL on a fresh panel image, calling on or off."""
+        j = self.job
+        return j.state == lj.HOLD and j._trip_under_way() and self._manual_on_fresh_panel()
 
     def _publish_seed(self, pose) -> None:
         """The taught HOME on /initialpose: the monitor starts checking again."""
@@ -1281,7 +1291,8 @@ class LineFollowNode(LeanNode):
                 field_clear=None if i is None else i.field_clear, auto=None if i is None else i.panel_auto,
                 link=None if i is None else i.drive_link,
                 torque_off=None if i is None else i.torque_off,
-                panel_valid=None if i is None else i.panel_valid)
+                panel_valid=None if i is None else i.panel_valid,
+                scale=None if i is None else i.warning_scale)  # < 1: a warning field slows or stops it
         if state in (lj.DONE, lj.FAULT, lj.IDLE):
             log.end(f"{lj.STATE_NAMES[state]} {job.reason}")
 

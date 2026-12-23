@@ -504,6 +504,9 @@ _SCHEMA = {
         # auto_plus_ratio (1.3 -> 0.65 m/s), only inside a "plus" area drawn on the map: short
         # straights and straights with traffic. Trips only (amr_line.site_run); AUTO_PLUS_RPM is derived.
         "auto_plus_ratio":     ("AUTO_PLUS_RATIO", float),
+        # Slow areas (2026-12-22): auto_rpm x slow_area_ratio (0.8 -> 0.40 m/s) inside a "slow" area drawn
+        # on the map, bends included, for a corner the cruise is too fast for. AUTO_SLOW_RPM is derived.
+        "slow_area_ratio":     ("SLOW_AREA_RATIO", float),
         "high_k_ratio":        ("HIGH_K_RATIO", float),
         "high_kd":             ("HIGH_KD", float),
         "high_ramp_s":         ("HIGH_RAMP_S", float),
@@ -1051,6 +1054,7 @@ def _derive(ns):
     # HIGH follows NORMAL (the junction slow zone and the speed toggle tags are retired).
     ns["AUTO_HIGH_RPM"] = ns["AUTO_RPM"] * ns["AUTO_HIGH_RATIO"]
     ns["AUTO_PLUS_RPM"] = ns["AUTO_RPM"] * ns["AUTO_PLUS_RATIO"]
+    ns["AUTO_SLOW_RPM"] = ns["AUTO_RPM"] * ns["SLOW_AREA_RATIO"]
 
     # 6083h caps both the forward ramp and the rate at which the wheel
     # DIFFERENCE can slew, so it is also the ceiling on yaw acceleration -
@@ -1339,6 +1343,8 @@ def _validate(ns):
           "autopilot: auto_rpm x auto_high_ratio must not exceed vehicle.motor_max_rpm")
     check(1 < g("AUTO_PLUS_RATIO") < g("AUTO_HIGH_RATIO"),
           "autopilot.auto_plus_ratio must be in (1, auto_high_ratio): NORMAL+ lies between NORMAL and HIGH")
+    check(0.4 <= g("SLOW_AREA_RATIO") <= 1,
+          "autopilot.slow_area_ratio must be in [0.4, 1]: a slow area never raises the speed")
     check(g("HIGH_K_RATIO") > 0 and g("HIGH_KD") >= 0,
           "autopilot: need high_k_ratio > 0 and high_kd >= 0")
     check(0.5 <= g("HIGH_RAMP_S") <= 10, "autopilot.high_ramp_s must be in [0.5, 10] s")
@@ -1592,6 +1598,7 @@ _DERIVED = (
     ("MAX_SPEED_MPS", "motor_max_rpm \u00b7 MPS_PER_RPM"),
     ("AUTO_HIGH_RPM", "autopilot.auto_rpm \u00b7 auto_high_ratio - the tracked HIGH speed"),
     ("AUTO_PLUS_RPM", "autopilot.auto_rpm \u00b7 auto_plus_ratio - the tracked NORMAL+ speed"),
+    ("AUTO_SLOW_RPM", "autopilot.auto_rpm \u00b7 slow_area_ratio - the speed in a slow area"),
     ("ACCEL_RPM_S", "drivers.ramp.auto.accel"),
     ("DECEL_RPM_S", "drivers.ramp.auto.decel"),
     ("HORN_HOLD_S", "max(5 \u00b7 loop_period_s, 2 \u00b7 dio.scan_period_s) - "

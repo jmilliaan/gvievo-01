@@ -506,7 +506,7 @@ Machine calls from the station PC over MQTT (broker `192.168.2.250:1883`). A sub
 - **Turn off:** `station.enabled: false`, restart. Rear lidar hardware has its own setting (`rear.source`).
 - **Trolley state unknown:** without a calibrated rear lidar (`rear.source` `none`, or `monitor` as on both AGVs today) every order and every hand trip from HOME is refused, unless `station.no_trolley_run` is on: then a physical START at HOME confirms the trolleys are off (`manuals/home-start-confirm-plan.md`).
 - **At HOME under AUTO, treat the vehicle as about to move.** Set the selector to MANUAL before working on or around it.
-- **At home** needs the selector in MANUAL. After a restart or any wheel movement at HOME: MANUAL, At home, confirm the scans align, AUTO, 5 s. Press it looking at the vehicle: heading is not measured. On the panel: MANUAL, hold Start + Reset together 0.5 s (each button pressed fresh; once per hold). Never under AUTO, where Start alone is a departure.
+- **At home** needs the selector in MANUAL. After a restart or any wheel movement at HOME: MANUAL, At home, confirm the scans align, AUTO, 5 s. Press it looking at the vehicle: heading is not measured. On the panel: MANUAL, hold Start + Reset together 0.5 s (each button pressed fresh; once per hold). Never under AUTO, where Start alone is a departure. **Pressed in MANUAL while a trip is held, it ends that trip** (since 2026-12-23, as on AGV-1), then sets the position.
 - **Clear in FAULT** is refused: press Reset on the panel.
 - **Released and Trolleys off** are refused: the rear lidar decides, or with `station.no_trolley_run` the START at HOME.
 

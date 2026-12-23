@@ -174,6 +174,29 @@ def test_a_graph_for_another_map_revision_is_refused(tmp_path):
     assert not rt2.at_home()[0]
 
 
+def test_a_map_without_a_slow_area_is_said_at_start(tmp_path):
+    """2026-12-23: the areas live on the PC, per map revision; a new map loses the slow bend silently."""
+    rt = runtime(tmp_path, {"map_id": "t", "map_revision": 1, "graph_revision": None})
+    rt.readiness(0.0, tr.READY)
+    t = 0.0
+    travel = 0.0
+    for i in range(3):
+        rt.teach(t, "pass_start", "C-M")
+        t, travel = drive_lap(rt, t, seed=i, start_travel=travel)
+        rt.teach(t, "pass_stop")
+    rt.teach(t, "build")
+    rt.teach(t, "publish")
+    sel = {"map_id": "t", "map_revision": 1, "graph_revision": 1}
+
+    def said():
+        return [x for _l, x in runtime(tmp_path, sel).drain_events() if "no slow area" in x]
+
+    assert len(said()) == 1
+    store.save_areas(str(tmp_path / "state"), "t", 1,
+                     {"BEND": {"polygon": [(0, 0), (1, 0), (1, 1)], "kind": "slow"}})
+    assert said() == []
+
+
 def test_teach_refusals(tmp_path):
     rt = runtime(tmp_path, None)
     assert "no map selected" in rt.teach(0.0, "pass_start", "C-M")[1]

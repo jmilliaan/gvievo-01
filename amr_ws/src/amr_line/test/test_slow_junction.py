@@ -106,3 +106,13 @@ def test_from_a_high_zone_it_brakes_at_the_envelope_rate_and_is_slow_in_time():
         assert (last - c) / (0.01 / v) <= r.a_rpm_s * 1.05, S       # never harder than the envelope
         last = c
     assert last == pytest.approx(SLOW)
+
+
+def test_a_slow_area_and_a_slow_junction_together_take_the_lower_speed(monkeypatch):
+    """Both methods stay (2026-12-23): neither may lift the other's limit."""
+    monkeypatch.setattr(vehicle, "AUTO_SLOW_RPM", 0.3 * vehicle.RPM_PER_MPS)
+    r = run_on()
+    r.route.slow = [(5.0, 12.0, "BEND"), (19.5, 20.0, "AT-FORK")]
+    assert ceiling_at(r, 8.0) == pytest.approx(0.3 * vehicle.RPM_PER_MPS)
+    assert ceiling_at(r, 19.8) == pytest.approx(0.3 * vehicle.RPM_PER_MPS)
+    assert ceiling_at(r, 20.4) == pytest.approx(SLOW)

@@ -113,6 +113,10 @@ class TapeRuntime:
             return
         self.graph = graph
         self.graph_name = f"{sel['map_id']} rev{sel['map_revision']} g{g}"
+        if not self._slow_areas():
+            # The areas live on this PC, per map revision: a new map silently loses the slow bend.
+            self.events.append((WARN, f"{self.graph_name}: no slow area on this map: trips take its bends at "
+                                      f"the cruise. Draw it on the Areas page (SLOW-JN)"))
         try:
             self.route = tg.compile_route(self.shadow_circuit, self.m["CIRCUITS"][self.shadow_circuit], graph)
         except (tg.RouteError, KeyError) as e:
@@ -150,15 +154,15 @@ class TapeRuntime:
             what, off = loc.home_fork(ep[0], ep[1], self._forks.lead)
             verdict, node = ("anchor", None) if what == "anchor" else loc.fork(ep[1], ep[2])
             if what == "anchor":
-                self.events.append((INFO, f"position set at {loc.anchored}: {100 * off:+.0f} cm, S {loc.S:.2f} m; "
-                                          f"on the wheels to HOME"))
+                self.events.append((INFO, f"position set at {loc.anchored}: {100 * off:+.0f} cm, "
+                                          f"S {loc.S:.2f} m; on the wheels to HOME"))
             elif what == "refused":
                 self.events.append((WARN, f"the last fork before HOME began {-off:+.2f} m from where it is "
                                           f"taught: not used for the HOME stop"))
             elif what == "no lead":
                 self.events.append((WARN, f"the AGV came onto the last fork before HOME with only "
-                                          f"{self._forks.lead:.2f} m of single tape before it: not used for the "
-                                          f"HOME stop"))
+                                          f"{self._forks.lead:.2f} m of single tape before it: not used "
+                                          f"for the HOME stop"))
             if verdict == "unexpected":
                 self.events.append((WARN, f"shadow: fork with no taught junction near S {loc.S:.2f} m "
                                           f"(sigma {loc.sigma:.2f}): ignored"))
@@ -265,7 +269,7 @@ class TapeRuntime:
         if self.graph is None:
             raise tg.RouteError(f"no active tape graph ({self.detail})")
         return trip_route.compile_trip(trip, self.m, self.graph, junction_lead_m=self.p.junction_lead_m,
-                                       areas=self._areas(), release=self.zones())
+                                       areas=self._areas(), release=self.zones(), slow=self._slow_areas())
 
     def zones(self):
         """The RELEASE zones of the active map revision ({id: polygon}), read fresh like the speed
@@ -277,6 +281,11 @@ class TapeRuntime:
         """The high-speed areas of the active map revision, read fresh: an area drawn on the map
         counts from the next trip on, with no rebuild."""
         return store.load_areas(self.state_dir, self.sel["map_id"], self.sel["map_revision"]) \
+            if self.sel is not None else {}
+
+    def _slow_areas(self):
+        """The slow areas of the active map revision, read fresh like the speed areas."""
+        return store.load_slow(self.state_dir, self.sel["map_id"], self.sel["map_revision"]) \
             if self.sel is not None else {}
 
     def begin_trip(self, route):

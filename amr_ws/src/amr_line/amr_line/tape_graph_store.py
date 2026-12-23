@@ -27,6 +27,9 @@ REV_RE = re.compile(r"^g(\d+)$")
 POINTER = "line_graph.json"
 # Speed area kinds, slowest first (trip_route.area_ranges: where areas overlap the slower wins).
 AREA_KINDS = ("plus", "high")
+# Below the cruise, bends included (2026-12-22, the S-bend before J-N): its own list, because a speed area
+# is cut out of every curve (trip_route.curved) and this one is for them.
+SLOW_KINDS = ("slow",)
 # Traffic zones drawn in the same file (contract v1.6 section 13): never a speed area.
 ZONE_KINDS = ("release",)
 
@@ -244,11 +247,21 @@ def load_areas(state_dir, map_id, map_revision):
     return out
 
 
+def load_slow(state_dir, map_id, map_revision):
+    """{area id: polygon} - the slow areas (kind "slow") of this map revision, {} when none."""
+    return _polygons(state_dir, map_id, map_revision, SLOW_KINDS)
+
+
 def load_zones(state_dir, map_id, map_revision):
     """{zone id: polygon [(x, y), ...]} - the RELEASE zones (kind "release") drawn in areas.json on this
     map revision (contract v1.6 section 13: the polygon lives on each AGV's own map). {} when none, when
     the file is missing or unreadable: the job then refuses station orders (ZONES_MISSING), so a
     missing zone fails closed."""
+    return _polygons(state_dir, map_id, map_revision, ZONE_KINDS)
+
+
+def _polygons(state_dir, map_id, map_revision, kinds):
+    """{id: polygon} of the areas.json entries of these kinds; a broken entry is skipped."""
     try:
         with open(os.path.join(teach_dir(state_dir, map_id, map_revision), "areas.json")) as fh:
             doc = json.load(fh)
@@ -262,7 +275,7 @@ def load_zones(state_dir, map_id, map_revision):
             poly = [(float(p[0]), float(p[1])) for p in v["polygon"]]
         except (KeyError, TypeError, ValueError, IndexError):
             continue
-        if len(poly) >= 3 and v.get("kind") in ZONE_KINDS:
+        if len(poly) >= 3 and v.get("kind") in kinds:
             out[str(k)] = poly
     return out
 
