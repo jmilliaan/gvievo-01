@@ -276,3 +276,38 @@ def test_a_trusted_run_still_releases_at_the_zone_end(tmp_path):
     w, z, _rid = _inside_out(tmp_path)
     assert w.until(lambda: w.zone("OUT")[1] == "", 60.0), (w.S, w.job.reason)
     assert w.S >= z["S_out"] - 0.05
+
+
+# -- a revoked zone, then the trip is ended (2026-12-23, as on AGV-2) ----------------------------------
+def _revoked_inside(tmp_path):
+    w = world(tmp_path)
+    w.auto = {"OUT"}
+    w.order(machine="M1")
+    assert w.until(lambda: w.job.state == lj.RUNNING, 3.0)
+    parked_at(w, "ATT")
+    go_on(w)
+    z = next(z for z in w.job.trip_route.release_zones if z["zone"] == "OUT")
+    assert w.until(lambda: w.S > z["S_in"] + 0.5, 30.0)
+    rid, _st = w.zone("OUT")
+    w.auto = set()
+    w.job.zone_response(rid, "REVOKED")
+    w.drive(2.0)
+    assert w.job.hold_cause == "traffic"
+    return w, rid
+
+
+@pytest.mark.parametrize("how", ["run page", "station"])
+def test_a_trip_ended_on_a_revoked_zone_waits_for_a_reset_before_the_next_order(tmp_path, how):
+    """It kept the lost zone unseen: the next order was taken and its trip stopped for it at once."""
+    w, rid = _revoked_inside(tmp_path)
+    if how == "run page":
+        assert w.job.end_trip("Run page")[0]
+    else:
+        assert w.job.order_end(w.job.order.order_id, "a1")[0]
+    w.drive(0.5)
+    assert w.job.state == lj.IDLE and w.job.trip is None
+    assert w.zone("OUT") == (rid, zmod.REVOKED) and om.ZONE_HELD in w.not_ready()
+    w.tick(reset_edge=True)
+    w.drive(0.2)
+    assert w.job.state == lj.IDLE and w.zone("OUT") == (None, "") and w.job._zone_lost == ""
+    assert om.ZONE_HELD not in w.not_ready() and w.snap()["zone_error_type"] == ""

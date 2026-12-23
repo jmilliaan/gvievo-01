@@ -1446,6 +1446,11 @@ class FollowJob:
                 self._premove_cancel("Reset")
             self.reason = "held (estop): Reset seen; press Start to continue"
             return 0.0, 0.0
+        if i.reset_edge and self.state == IDLE and self._zone_lost:
+            # The trip was ended (station, Run page, held Reset) while stopped on a revoked zone: 13.7 keeps
+            # the REVOKED entry until an operator Reset, and this is it.
+            self.zones.operator_reset()
+            self._zone_lost = ""
         # D1 (owner 2026-12-09): a Reset during a trip never ends it. Contract 13.7 keeps one case: in a
         # `traffic` hold (REJECTED, ZONE_RELEASE_LOST) the operator Reset still ends the trip.
         traffic_hold = self.state == HOLD and self.hold_cause == "traffic"
@@ -1750,6 +1755,8 @@ class FollowJob:
             return False, "no zone is held"
         if self.calling:
             self._settle.restart(self._now)
+        if self._zone_lost in done:
+            self._zone_lost = ""
         for rid in done:
             self.station_events.append(("ZONE_RELEASED", f"zone released by the operator ({rid})"))
         return True, f"released {', '.join(done)}: make sure the AGV and its trolleys are clear of it"
@@ -2334,7 +2341,7 @@ class FollowJob:
         if self._home_confirm_needed():
             out.append(order.TROLLEY_NOT_CONFIRMED)
         if self.calling and self.zones is not None:
-            if self.zones.restored():
+            if self.zones.restored() or self._zone_lost:
                 out.append(order.ZONE_HELD)             # 13.6: held from before a restart
             if not self._zones_present(i.now):
                 out.append(order.ZONES_MISSING)         # no CLUSTER polygon: fail closed
@@ -2540,7 +2547,6 @@ class FollowJob:
         if self._order_active():
             self._order_abort(why)          # an order with no trip behind it
         self._home_base, self._home_pending = None, False
-        self._zone_lost = ""                # its REVOKED entry stays listed, see zones.trip_ended
         if self.zones is not None:
             self.zones.trip_ended()
         if self.payload is not None:
