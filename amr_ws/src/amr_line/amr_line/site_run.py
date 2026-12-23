@@ -28,7 +28,8 @@ WHO decides: not marker strips, but the distance S along the trip's route
                is back at the cruise by every stop, U-turn and junction fork ahead (but a junction
                its circuit item marks keep_speed, 2026-11-24: passed at the zone's speed, the order
                and its ForkWatch as ever), and at a zone's end at the speed of what follows it (the
-               cruise, or NORMAL+ after HIGH) (F6)
+               cruise, or NORMAL+ after HIGH) (F6). BELOW the cruise only around a junction its circuit
+               item gives a slow_mps (2026-12-22, J-SPLIT), under the same envelope
     wrong      the locator's wrong-branch latch: FAULT
 
 AMCL corrects S and has no veto (tape_locator): doubt widens an order's window and is logged at a
@@ -47,6 +48,10 @@ from amr_line.tape_run import INFO, WARN, TapeRun
 
 # The envelope is back at the cruise this far before each point it protects.
 ENVELOPE_MARGIN_M = 0.3
+# A junction its circuit item gives a slow_mps is met at that speed from this far before its fork to
+# this far past its node: the kink pivot there, and its correction pivot, come within it (J-SPLIT).
+SLOW_LEAD_M = 1.0
+SLOW_PAST_M = 1.0
 # A stop or U-turn reached below CREEP_FRACTION of the cruise - from rest after a hold or a
 # resume - creeps at CREEP_MPS to within CREEP_STOP_M and stops measured over that: a measured
 # stop solved at (near) 0 m/s, with the ramp still accelerating, runs on past the point
@@ -67,6 +72,10 @@ FORK_CLEAR_M = 0.3
 # the right first, came at 1.27 m, which a RIGHT still standing would follow.
 CHAIN_FORK_MAX_M = 0.5
 CHAIN_TAKE_MAX_M = 0.8
+# The chain's first order is taken by the MLS wherever S is, but not by a fork this far (more with sigma)
+# before its own: it stands again. 2026-11-25, AGV-2: a ghost second track from J-BMERGE past ATT armed
+# J-N's order at ATT and its end used it 5.3 m early; J-S's order then faulted 0.80 m on.
+CHAIN_EARLY_M = 1.0
 # A chain's first order still standing at its own node: the next fork is right there (J-N's node S 27.98,
 # J-S's fork S 28.11 on site 103), and the standing order would steer at it. 2026-12-17, AGV-2, BTU4: J-N's
 # LEFT was never taken (the MLS read the tape double) and turned the AGV left at J-S, towards STU; the
@@ -102,9 +111,15 @@ class ForkWatch:
     Each two-track tick notes the ordered side's track and the other. When one track remains and
     stays, it is one of the two: nearer the other means the ordered tape left the sensor. Only a
     clear separation at the end can say so: at a merge the tapes close up, and a single tape that
-    reads double is a few millimetres wide; those are "unjudged"."""
+    reads double is a few millimetres wide; those are "unjudged".
+
+    Nor can a single track in the middle of the two: that is the MLS reading both tapes as one hump,
+    not one tape left (2026-12-14, AGV-2, J-N four times: kept 0, other +32, then one track at +19,
+    called "other" and held on the right tape; J-R3E on every STU trip: 5 / -62, then -23)."""
 
     MIN_SEP_MM = 30.0
+    # The middle this share of the gap between the last two tracks is neither tape.
+    MIDDLE_SHARE = 0.5
     SETTLE_TICKS = 3
 
     def __init__(self, event, positive_is_left):
@@ -134,7 +149,8 @@ class ForkWatch:
             return None
         single = usable[0]["pos_mm"]
         sep = abs(self.kept - self.other)
-        verdict = ("unjudged" if self.crossing or sep < self.MIN_SEP_MM
+        merged = abs(single - (self.kept + self.other) / 2) < sep * self.MIDDLE_SHARE / 2
+        verdict = ("unjudged" if self.crossing or sep < self.MIN_SEP_MM or merged
                    else "other" if abs(single - self.other) < abs(single - self.kept) else "ordered")
         return {"id": self.event["id"], "order": self.event["order"], "verdict": verdict,
                 "kept": self.kept, "other": self.other, "single": single, "ticks": self.ticks}
@@ -179,6 +195,7 @@ class SiteRun(TapeRun):
         self._early_fork = False                    # the standing order was used once, early
         self._watches = []                          # ForkWatch: orders on their way through a fork
         self._fork_last = None                      # chain: (kept, other) mm at the armed order's fork
+        self._fork_sep = 0.0                        # chain: the widest two-track reading since armed
         self._fork_codes = set()                    # chain: the #LCP values seen at it
         self._chain_odo = None                      # chain: odometry when the chained order was armed
         self.fork_log = []                          # finished ForkWatch reports, for the logs
@@ -206,6 +223,12 @@ class SiteRun(TapeRun):
             # A RELEASE zone's edge: the cruise there, so a gate stop is a measured one (13.6).
             + [(z["S_in"] - trip_route.GATE_MARGIN_M, self.cruise) for z in self.rz]
             + [(b, self._after_zone(b)) for _a, b, _z, _k in route.zones])
+        # (S_a, S_b, r/min): below the cruise around a junction (agv_core.mission slow_mps).
+        slow = (site["CIRCUITS"].get(route.circuit) or {}).get("slow", {})
+        self._slow_spans = [(n["S_fork"] - SLOW_LEAD_M, n["S"] + SLOW_PAST_M,
+                             slow[f"{n['id']}:{n['order']}"] * vehicle.RPM_PER_MPS)
+                            for n in route.nodes
+                            if n["kind"] == "junction" and f"{n['id']}:{n['order']}" in slow]
         self.events.append((INFO, f"trip {trip.describe()}: {len(route.stops) - 1} stops, "
                                   f"{sum(1 for e in route.events if e['kind'] == 'order')} orders"
                                   + (f"; {'; '.join(route.notes)}" if route.notes else "")))
@@ -340,9 +363,9 @@ class SiteRun(TapeRun):
         if driven up to it. Nothing is served: a stop the AGV stands at is met again (its measured stop
         snaps there) and its Start serves it. Half-done orders, fork watches, a stop or a U-turn in
         progress are dropped; the phase follows S against the U-turn."""
+        self._attach_seen = self.attach_reached()
         r = self.route
         u = r.uturn
-        self._attach_seen = self.attach_reached()
         self.phase = "back" if (u is not None and S > u["S"] + STOP_SNAP_M) else "out"
 
         def behind(e):
@@ -361,7 +384,7 @@ class SiteRun(TapeRun):
         self._creeping = self._armed = self._pivot_held = None
         self._early_fork = False
         self._watches = []
-        self._fork_last, self._fork_codes, self._chain_odo = None, set(), None
+        self._fork_last, self._fork_codes, self._chain_odo, self._fork_sep = None, set(), None, 0.0
         self._overruled = None
         self._blocked, self._high = None, False
         self.branch.order(branch.STRAIGHT)
@@ -409,7 +432,7 @@ class SiteRun(TapeRun):
         self._multi_now = s.get("nlcp") in branch.MULTI_NLCP
         out = super().steer(sensor, followed_mm, held=held)
         if held:
-            # Frozen while held (2026-12-03, AGV-2): no chain order taken or armed, no fork judged.
+            # Frozen while held (2026-12-03): no chain order taken or armed, no fork judged.
             self._dbl_odo = self._odo_m
             return out
         self._double_tick(s.get("nlcp"), s.get("tracks"), s.get("polarity"))
@@ -475,14 +498,16 @@ class SiteRun(TapeRun):
     # -- a chain of orders: armed and judged by the MLS, not by S ----------------------------
     def _chain_tick(self, e, nlcp, tracks):
         """One tick of an order that heads or ends a chain, after the ladder's scan. It is taken only
-        once its fork has opened (the last two-track reading at least ForkWatch.MIN_SEP_MM apart): a
-        single track before that is the two tapes still reading as one, and the order stands again.
+        once its fork has opened (a two-track reading since it was armed at least ForkWatch.MIN_SEP_MM
+        apart): a single track before that is the two tapes still reading as one, and the order stands
+        again.
         Taken, the next order of the chain is armed on this tick, wherever S is."""
         pil = vehicle.BRANCH_POSITIVE_IS_LEFT
         usable = [t for t in tracks or () if t.get("pos_mm") is not None]
         if nlcp in branch.MULTI_NLCP and len(usable) >= 2:
             kept = branch.select_track(usable, e["order"], pil)["pos_mm"]
             self._fork_last = (kept, max((t["pos_mm"] for t in usable), key=lambda v: abs(v - kept)))
+            self._fork_sep = max(self._fork_sep, abs(self._fork_last[0] - self._fork_last[1]))
             self._fork_codes.add(nlcp)
         if "after" in e:
             gone = self._odo_m - self._chain_odo
@@ -496,8 +521,22 @@ class SiteRun(TapeRun):
                 return
         if self.branch.ladder.intent() != branch.STRAIGHT:
             return
+        S = self.S
+        early = max(CHAIN_EARLY_M, 3.0 * self._sigma())
+        if "after" not in e and S is not None and S < e["S_fork"] - early:
+            # The chain's first order used up by a fork well before its own: not this junction (a fork
+            # in view arms it early, _order_due). It stands again and the chain waits for the real one.
+            self.branch.order(e["order"])
+            self._fork_last, self._fork_codes, self._fork_sep = None, set(), 0.0
+            self._watch(e)
+            self._early_fork = True
+            self._decide(f"a fork {e['S_fork'] - S:.2f} m before {e['id']} used the order, more than "
+                         f"{early:.1f} m early for a chain: {e['order'].upper()} armed again", WARN)
+            return
         last = self._fork_last
-        if last is None or abs(last[0] - last[1]) < ForkWatch.MIN_SEP_MM:
+        # Opened means opened once: the widest reading, not the last. 2026-11-25, AGV-2 at J-S: the left tape
+        # left at -118 mm, then one tick read +2/+10 just before one track, and RIGHT stood again.
+        if last is None or self._fork_sep < ForkWatch.MIN_SEP_MM:
             self.branch.order(e["order"])
             self._decide(f"{e['id']}: one track again before the fork opened"
                          + (f" ({abs(last[0] - last[1]):.0f} mm apart)" if last else "")
@@ -595,7 +634,7 @@ class SiteRun(TapeRun):
             return False
         self.branch.order(e["order"])
         self._armed = e
-        self._fork_last, self._fork_codes = None, set()
+        self._fork_last, self._fork_codes, self._fork_sep = None, set(), 0.0
         self._chain_odo = self._odo_m
         self._watch(e)
         where = f"fork in {e['S_fork'] - S:.2f} m" if S is not None else "S unknown"
@@ -631,7 +670,12 @@ class SiteRun(TapeRun):
             return
         if S is None or S <= e["S_node"] + max(ORDER_UNUSED_M, 3.0 * sigma):
             return
-        if self._early_fork:
+        if self._early_fork and "then" in e:
+            # A chain cannot take its first order late: the next one is armed only when it is taken.
+            self.fault = (f"order {e['order']} for {e['id']} not used at its fork: the only fork came "
+                          f"more than {max(CHAIN_EARLY_M, 3.0 * sigma):.1f} m before it; check the "
+                          f"AGV's branch and line sensor, MANUAL, jog back, Reset")
+        elif self._early_fork:
             # One fork in the whole window, where S did not expect it: that one was the junction.
             self.branch.order(branch.STRAIGHT)
             self._armed, self._early_fork = None, False
@@ -911,7 +955,7 @@ class SiteRun(TapeRun):
                 # Every point further on is at least the cruise, further away: none can bind.
                 if math.sqrt(v_c * v_c + 2.0 * a * d) * vehicle.RPM_PER_MPS >= top:
                     break
-        ceiling = self._slow_area(S, ceiling)
+        ceiling = min(self._slow_area(S, ceiling), self._slow_ceiling(S))
         if self._creeping is not None:
             ceiling = min(ceiling, self.creep)
         self._ceiling = ceiling
@@ -929,6 +973,20 @@ class SiteRun(TapeRun):
             d = max(0.0, lo - S - ENVELOPE_MARGIN_M)
             ceiling = min(ceiling, math.sqrt(v * v + 2.0 * a * d) * vehicle.RPM_PER_MPS)
         return ceiling
+
+    def _slow_ceiling(self, S):
+        """r/min: the slow_mps of a junction being passed, the braking curve down to one ahead, or inf.
+        At any sigma: a doubted position only moves where it slows, by that doubt."""
+        top = math.inf
+        if S is None:
+            return top
+        a = self.a_rpm_s * vehicle.MPS_PER_RPM
+        for S_a, S_b, rpm in self._slow_spans:
+            if S < S_b:
+                d = max(0.0, S_a - S - ENVELOPE_MARGIN_M)
+                v = rpm * vehicle.MPS_PER_RPM
+                top = min(top, math.sqrt(v * v + 2.0 * a * d) * vehicle.RPM_PER_MPS)
+        return top
 
     # -- display ---------------------------------------------------------------------------
     def serving(self):

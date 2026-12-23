@@ -29,7 +29,7 @@
     "corner_rpm": 200.0,
     "corner_exit_mm": 25.0,
     "corner_lead_s": 0.3,
-    "auto_high_ratio": 1.79,
+    "auto_high_ratio": 1.7,
     "auto_plus_ratio": 1.3,
     "slow_area_ratio": 0.8,
     "high_k_ratio": 9.0,

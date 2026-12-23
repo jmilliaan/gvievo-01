@@ -142,7 +142,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "right"
+    "order": "right",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N2"
@@ -221,7 +222,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "right"
+    "order": "right",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N2"
@@ -321,7 +323,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "right"
+    "order": "right",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N2"
@@ -408,7 +411,8 @@
    },
    {
     "junction": "J-SPLIT",
-    "order": "right"
+    "order": "right",
+    "slow_mps": 0.4
    },
    {
     "stop": "HOME-N2"

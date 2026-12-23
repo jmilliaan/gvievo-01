@@ -67,6 +67,10 @@ def predicted_zeta(k_ratio=None, kd=None, high=False):
 # reaches the derivative anyway.
 LATERAL_RATE_FACTOR = 2.0
 
+# The line-loss budget counts the wheels' own travel, but never less than this share of the commanded
+# one: counts that stand still while the wheels turn must not stretch a blind run past twice the budget.
+GAP_MIN_COMMANDED = 0.5
+
 
 def _clamp(x, lo, hi):
     return lo if x < lo else (hi if x > hi else x)
@@ -352,7 +356,7 @@ class LineFollower:
     # ---- the tick --------------------------------------------------------
 
     def update(self, sensor, sensor_age_s, dt, running, choice=branch.STRAIGHT,
-               high=False, cruise_rpm=None, change_rate=None, urgent_rate=None, rolling=False):
+               high=False, cruise_rpm=None, change_rate=None, urgent_rate=None, rolling=False, travel_m=None):
         """One control tick.
 
         sensor       : canworker._sensor_json() dict, or None if none seen yet
@@ -371,6 +375,8 @@ class LineFollower:
         rolling      : the rolling corner owns this tick (amr_line.corner). A tape gap is its
                        to bound (kink_max_deg): stay in "coast" past the distance budget. Its
                        urgent ramp leaves no acceleration behind (see below)
+        travel_m     : metres the wheels moved since the last tick, for the line-loss budget;
+                       None (no encoder counts): the commanded travel stands in
 
         Returns (left_rpm, right_rpm, diag).
         """
@@ -404,7 +410,12 @@ class LineFollower:
             # with speed instead of having to be re-tuned at every step. The time
             # ceiling is the standstill case - stopped, no distance accrues and
             # the budget would never deplete.
-            self._track_gap_m += kinematics.rpm_to_mps(self._v_rpm) * dt
+            # Measured, not commanded (2026-12-22): in a turn the follower slows the wheels below
+            # _v_rpm. At X3 (AGV-2, 18 and 21 Dec) the tape was gone for ~45 mm of real travel, and
+            # the commanded 0.48 m/s called that 77 mm of the 75 mm budget: "tape lost" on good tape.
+            commanded = kinematics.rpm_to_mps(self._v_rpm) * dt
+            self._track_gap_m += commanded if travel_m is None else \
+                max(abs(travel_m), GAP_MIN_COMMANDED * commanded)
             self._track_age_s += dt
             within = rolling or (self._track_gap_m <= config.LINE_LOSS_GRACE_M
                                   and self._track_age_s <= config.LINE_LOSS_GRACE_MAX_S)

@@ -113,6 +113,10 @@ class TapeRuntime:
             return
         self.graph = graph
         self.graph_name = f"{sel['map_id']} rev{sel['map_revision']} g{g}"
+        if not self._slow_areas():
+            # The areas live on this PC, per map revision: a new map silently loses the slow bend.
+            self.events.append((WARN, f"{self.graph_name}: no slow area on this map: trips take its bends at "
+                                      f"the cruise. Draw it on the Areas page (SLOW-JN)"))
         try:
             self.route = tg.compile_route(self.shadow_circuit, self.m["CIRCUITS"][self.shadow_circuit], graph)
         except (tg.RouteError, KeyError) as e:

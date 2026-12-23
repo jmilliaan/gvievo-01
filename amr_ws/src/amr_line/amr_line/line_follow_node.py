@@ -224,6 +224,7 @@ class LineFollowNode(LeanNode):
         self._lease_t = None
         self._drives_t = None
         self._torque_off_msg = False
+        self._drives_sto = False  # DriveStatus: a drive in STO with no fault code (drive_state.safety_off)
         self._drive_link, self._drives_operational = "", False
         self._supply_v = ()  # (left, right) bus voltage, None = not read (WP-P7)
         self._power: dict = {}  # the drives' supply current and energy, for the trip log
@@ -880,6 +881,9 @@ class LineFollowNode(LeanNode):
     def _on_drives(self, m: DriveStatus) -> None:
         self._torque_off_msg = drive_state.torque_off(m.operational, m.left_state, m.right_state)
         self._drive_link, self._drives_operational = str(m.link_state), bool(m.operational)
+        # 2026-12-03: a drive in STO (Switch on disabled) with no fault code: the safety chain, not a fault
+        self._drives_sto = drive_state.safety_off(m.left_state, m.right_state) and not str(
+            getattr(m, "fault_code", ""))
         # WP-P7: the bus voltage (DriveStatus.left/right_bus_v, appended 2026-11-16). NaN = not read;
         # 0 = a publisher that does not set it (an older drive_node, the sim): no reading either.
         self._supply_v = tuple(lj.bus_volts(getattr(m, k, None)) for k in ("left_bus_v", "right_bus_v"))
@@ -1005,6 +1009,7 @@ class LineFollowNode(LeanNode):
             # A stale report says nothing about the link: "" and None are "unknown".
             drive_link=self._drive_link if self._drives_fresh(now) else "",
             drives_operational=self._drives_operational if self._drives_fresh(now) else None,
+            drives_sto=bool(self._drives_sto) if self._drives_fresh(now) else False,
             markers=self._markers(now),
             counts=counts,
             counts_per_rev=per_rev,

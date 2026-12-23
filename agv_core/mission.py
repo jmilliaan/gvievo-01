@@ -370,6 +370,9 @@ def load(name, vehicle=None, directory=None):
 #                     speed area the trip keeps the area's speed through this junction instead
 #                     of slowing to the cruise before its fork (2026-11-24: J-R3E on C-STU, a
 #                     dead-straight pass; the order and the fork check are unchanged)
+#                     Any laid junction may add "slow_mps": the speed it is met at, at most
+#                     cruise_mps, from 1 m before its fork to 1 m past it (2026-12-22: J-SPLIT,
+#                     whose corner pivots grew with speed). Not together with keep_speed
 #                     A circuit starts and ends with {"stop": home} and passes attach once
 #   groups            {name: {"circuit": id, "machines": {machine: {"swap": stop} |
 #                     {"release": stop, "take": stop[, "uturn": point]}}}}. "uturn": where a
@@ -466,6 +469,14 @@ def _site_items(cid, raw, junctions, uturns):
                     raise ConfigError(f"{where}: keep_speed at {it['junction']}, which is not laid - "
                                       f"an unlaid junction is no node, there is nothing to keep it through")
                 keys = keys | {"keep_speed"}
+            if "slow_mps" in it:
+                if it.get("keep_speed"):
+                    raise ConfigError(f"{where}: slow_mps and keep_speed at {it['junction']} - "
+                                      f"one or the other")
+                if not j["laid"]:
+                    raise ConfigError(f"{where}: slow_mps at {it['junction']}, which is not laid - "
+                                      f"an unlaid junction is no node, there is nothing to slow for")
+                keys = keys | {"slow_mps"}
             if set(it) != keys:
                 raise ConfigError(f"{where}: expected exactly {sorted(keys)} at {it['junction']} "
                                   f"(shape {j['shape']}" + ("; approach is stem or bar)" if j["shape"] == "T"
@@ -482,7 +493,8 @@ def _site_items(cid, raw, junctions, uturns):
                                   + (" - a T has no straight on from its stem" if shape == "T-stem" else ""))
             items.append({"kind": "junction", "id": it["junction"], "order": it["order"],
                           **({"steer": it["steer"]} if "steer" in it else {}),
-                          **({"keep_speed": True} if it.get("keep_speed") else {})})
+                          **({"keep_speed": True} if it.get("keep_speed") else {}),
+                          **({"slow_mps": it["slow_mps"]} if "slow_mps" in it else {})})
         else:
             raise ConfigError(f"{where}: expected {{'stop'}}, {{'uturn'}} or {{'junction', 'order'}}")
     return items
@@ -597,8 +609,11 @@ def _parse_site(doc, vehicle):
                 stations[sid] = leg["id"]
         steers = {f"{it['id']}:{it['order']}": it["steer"] for it in items if it.get("steer")}
         keep = sorted({f"{it['id']}:{it['order']}" for it in items if it.get("keep_speed")})
+        slow = {f"{it['id']}:{it['order']}": _bounded(it, "slow_mps", f"circuits.{cid}: {it['id']}",
+                                                      0.0, out["CRUISE_MPS"])
+                for it in items if "slow_mps" in it}
         circuits[cid] = {"items": items, "legs": legs, "home_depart": before, "home_arrive": after,
-                         "steers": steers, "keep_speed": keep}
+                         "steers": steers, "keep_speed": keep, "slow": slow}
     out["CIRCUITS"] = circuits
     out["STATIONS"] = stations
     uturn_points = _site_points(doc, junctions, uturns, stations)

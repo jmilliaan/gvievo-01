@@ -369,6 +369,32 @@ def test_a_split_that_opens_with_three_tracks_is_still_judged():
     assert run(-68) == "other"
 
 
+def test_two_tapes_read_as_one_hump_are_not_the_other_tape():
+    """AGV-2, 2026-12-14 13:31, J-N ordered left: the split opened to 0 / +34 mm, then the MLS read
+    one track at +21, between them (nlcp 6 -> 2). It was called "other" and held, on the right tape."""
+    def run(order, multi, single):
+        w = site_run.ForkWatch({"id": "J-N", "order": order}, True)
+        for tracks in multi:
+            w.tick(6, [{"pos_mm": p} for p in tracks])
+        out = None
+        for _ in range(site_run.ForkWatch.SETTLE_TICKS):
+            out = w.tick(2, [{"pos_mm": single}])
+        return out
+
+    opening = ((-4, 10), (-2, 16), (-1, 24), (0, 31), (0, 34))
+    r = run("right", opening, 21)                   # positive is left: "right" keeps 0
+    assert r["verdict"] == "unjudged" and r["kept"] == 0 and r["other"] == 34
+    # The same opening, the tapes then read clearly: still judged.
+    assert run("right", opening, 33)["verdict"] == "other"
+    assert run("right", opening, 1)["verdict"] == "ordered"
+    # J-R3E on every STU trip: 5 / -62, then -23.
+    assert run("left", ((5, -62),), -23)["verdict"] == "unjudged"
+    # J-N, 2026-12-11 and 12-14 09:58: 53 / 91, then 61, near the kept tape: judged.
+    assert run("right", ((53, 91),), 61)["verdict"] == "ordered"
+    # A normal J-N: -3 / +120, then -8.
+    assert run("right", ((-3, 120),), -8)["verdict"] == "ordered"
+
+
 def test_the_merge_before_the_real_split_is_not_the_split():
     """Tracks closing up (-123 to -3 mm) used the order 5 m early; a merge says nothing."""
     w = site_run.ForkWatch({"id": "J-SPLIT", "order": "left"}, True)
